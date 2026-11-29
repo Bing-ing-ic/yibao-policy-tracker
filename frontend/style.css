@@ -487,7 +487,8 @@ select:focus,input:focus{border-color:var(--teal2);box-shadow:0 0 0 3px var(--ac
 .modal-close:hover{border-color:var(--teal2);color:var(--teal)}
 #settingsModal .form-row input,#settingsModal .form-row select{min-width:0}
 
-.footer{display:flex;justify-content:center;align-items:center;padding:20px 32px;color:var(--ink2);font-size:12px;text-align:center}
+.footer{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:6px 16px;padding:20px 32px;color:var(--ink2);font-size:12px;text-align:center}
+.footer-credit{color:var(--ink3)}
 .toast{position:fixed;bottom:30px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--surface);padding:11px 20px;border-radius:13px;font-size:13.5px;z-index:50;box-shadow:var(--shadow-lg)}
 .hidden{display:none!important}
 [hidden]{display:none!important}
