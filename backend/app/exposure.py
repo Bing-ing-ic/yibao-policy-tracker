@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """曝光台：违规案例机构抽取 + 退出协议机构公告解析。"""
+import json
 import re
 
 from . import sources
@@ -162,6 +163,31 @@ def _valid_org(name):
     return any(name.endswith(s) for s in _ORG_SUFFIX_ALL)
 
 
+def _extract_related_orgs(content):
+    """从通报正文提取编号案名中点名的机构，去重保序，供卡片“涉及机构”标签展示。
+
+    只认“一、XX机构违规使用…案”这类编号案名，避免宽松后缀把句子碎片误判为机构；
+    同篇机构清单的兜底聚合由前端按 URL 汇总各记录机构名完成。
+    """
+    if not content:
+        return []
+    orgs, seen = [], set()
+
+    def add(name):
+        org = _strip_prefix(name) if name else None
+        if _valid_org(org) and org not in seen:
+            seen.add(org)
+            orgs.append(org)
+
+    case_re = re.compile(
+        r"[一二三四五六七八九十]+、?\s*([\u4e00-\u9fa5A-Za-z0-9（）()·、]{4,40}?"
+        r"(?:社区卫生服务中心|门诊部|医务室|卫生室|卫生所|卫生院|保健院|活动中心|大药房|药店|药房|药业|医院|诊所|连锁|公司|中心))"
+    )
+    for m in case_re.finditer(content):
+        add(m.group(1))
+    return orgs
+
+
 def _exit_state(text):
     """返回 (exit_status, exit_type)；含主动/自愿即判主动申请。"""
     active = bool(re.search(r"主动|自愿", text))
@@ -235,6 +261,7 @@ def extract_cases(title, content, level, url, publish_date, source_name):
     if not content:
         return out
     parts = [p.strip() for p in SEG_RE.split(content) if p and len(p.strip()) > 20]
+    related = _extract_related_orgs(content)
     for seg in parts:
         m = ORG_NAME_RE.search(seg)
         if not m:
@@ -266,13 +293,14 @@ def extract_cases(title, content, level, url, publish_date, source_name):
                 "url": url,
                 "summary": (problem or penalty or seg[:120])[:160],
                 "content": content,
+                "related_orgs": json.dumps(related, ensure_ascii=False),
                 **parse_issue(title, level, "case", source_name),
             }
         )
     return out
 
 
-def _row_record(org, reason, title, level, url, date, name, summary, content=None):
+def _row_record(org, reason, title, level, url, date, name, summary, content=None, related_orgs=None):
     status, etype = _exit_row(reason or title, reason)
     return {
         "level": level,
@@ -291,11 +319,12 @@ def _row_record(org, reason, title, level, url, date, name, summary, content=Non
         "url": url,
         "summary": summary or title,
         "content": content,
+        "related_orgs": json.dumps(related_orgs or [], ensure_ascii=False),
         **parse_issue(title, level, "exit", name),
     }
 
 
-def _exit_from_html(html, title, level, url, date, name, content=None):
+def _exit_from_html(html, title, level, url, date, name, content=None, related=None):
     """解析公告正文表格：机构名列 + 原因列（主动/被动、解除/中止）。"""
     out = []
     if not html:
@@ -317,14 +346,15 @@ def _exit_from_html(html, title, level, url, date, name, content=None):
             if re.search(r"主动|自愿|违规|解除|中止|终止|暂停", c):
                 reason += c + " "
         if org:
-            out.append(_row_record(org, reason, title, level, url, date, name, title, content))
+            out.append(_row_record(org, reason, title, level, url, date, name, title, content, related))
     return out
 
 
 def extract_exit_notice(title, content, level, url, publish_date, source_name, html=None):
     """退出协议公告：优先正文表格名单，回退标题/正文机构抽取；无具名机构记“未列明具体机构”。"""
+    related = _extract_related_orgs(content)
     # 1) HTML 表格名单（玉溪 / 红塔等城市公告名单表）
-    records = _exit_from_html(html, title, level, url, publish_date, source_name, content)
+    records = _exit_from_html(html, title, level, url, publish_date, source_name, content, related)
     # 2) 标题 / 正文回退抽机构（标题缺失时表格优先）
     if not records:
         org = _org_from_text(title) or _org_from_text(content)
@@ -349,6 +379,7 @@ def extract_exit_notice(title, content, level, url, publish_date, source_name, h
                 "url": url,
                 "summary": title,
                 "content": content,
+                "related_orgs": json.dumps(related, ensure_ascii=False),
                 **parse_issue(title, level, "exit", source_name),
             }
         ]

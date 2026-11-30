@@ -128,12 +128,29 @@ async function initData() {
   DB.expStats = expStats;
   DB.policies = policies;
   DB.exposures = exposures;
+  const orgsByUrl = {};
+  DB.exposures.forEach((e) => {
+    const u = e.url;
+    if (!orgsByUrl[u]) orgsByUrl[u] = [];
+    const name = (e.org_name || "").trim();
+    if (name && !orgsByUrl[u].includes(name)) orgsByUrl[u].push(name);
+  });
   DB.exposures.forEach((e) => {
     const p = parseExposureIssue(e);
     e._issueNo = p.issueNo;
     e._issueLabel = p.issueLabel;
     e._series = p.series;
+    const related = [...(orgsByUrl[e.url] || [])];
+    parseRelatedOrgs(e.related_orgs).forEach((o) => { if (!related.includes(o)) related.push(o); });
+    e._related = related;
   });
+}
+
+/* 解析通报涉及机构清单（后端存 JSON 数组字符串） */
+function parseRelatedOrgs(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw;
+  try { const a = JSON.parse(raw); return Array.isArray(a) ? a : []; } catch { return []; }
 }
 
 /* 政策详情包（正文/落地动作/标准/关键数据）按需懒加载，仅在打开抽屉时取一次并缓存 */
@@ -703,6 +720,13 @@ function loadExposures() {
     if (e.problem) rows.push(`<div class="exp-row"><b>违规问题</b>${hiKw(e.problem, expState.keyword)}</div>`);
     if (e.penalty) rows.push(`<div class="exp-row"><b>处理结果</b>${hiKw(e.penalty, expState.keyword)}</div>`);
     if (e.amount) rows.push(`<div class="exp-row"><b>涉及金额</b>${hiKw(e.amount, expState.keyword)}</div>`);
+    const relatedTags = e._related || [];
+    const relatedHtml = relatedTags.length > 1 ? `
+      <div class="exp-related">
+        <span class="exp-related-label">涉及机构</span>
+        ${relatedTags.slice(0, 4).map((o) => `<span class="exp-related-tag">${esc(o)}</span>`).join("")}
+        ${relatedTags.length > 4 ? `<span class="exp-related-more">+${relatedTags.length - 4}</span>` : ""}
+      </div>` : "";
     return `<div class="exp-card ${expHit ? "exp-hit" : ""}" data-exp-id="${e.id}" role="button" tabindex="0">
       <div class="exp-top">
         <div class="exp-org">${hiKw(e.org_name || "未列明机构", expState.keyword)}</div>
@@ -715,6 +739,7 @@ function loadExposures() {
         <span class="exp-badge series">${esc(e._series || "其他通报")}</span>
         ${e._issueLabel ? `<span class="exp-badge issue">${esc((e.publish_date || "").slice(0, 4))}·${esc(e._issueLabel)}</span>` : ""}
       </div>
+      ${relatedHtml}
       ${e.title ? `<div class="exp-title" title="${esc(e.title)}">${hiKw(e.title, expState.keyword)}</div>` : ""}
       <div class="exp-meta">
         <span>通报日期：${esc(e.publish_date || "—")}</span>
@@ -1034,6 +1059,9 @@ async function openExposureDetail(id) {
   if (e.amount) facts.push(`<div class="kv"><b>涉及金额</b><span>${esc(e.amount)}</span></div>`);
 
   const content = (e.content || "").trim();
+  const relatedDrawer = (e._related || []).length
+    ? `<div class="panel"><div class="panel-head"><span class="panel-icon">🏥</span><h3>涉及机构</h3></div><div class="exp-related-list">${e._related.map((o) => `<span class="exp-related-tag">${esc(o)}</span>`).join("")}</div></div>`
+    : "";
   const officialLink = safeUrl(e.url)
     ? `<a class="link-official" href="${safeUrl(e.url)}" target="_blank" rel="noopener">前往官方原文 ↗</a>`
     : `<span class="muted">暂无官方原文链接</span>`;
@@ -1048,6 +1076,7 @@ async function openExposureDetail(id) {
     </div>
     ${e.title ? `<div class="exp-title" style="margin:10px 0 4px">${esc(e.title)}</div>` : ""}
     ${facts.length ? `<div class="panel"><div class="panel-head"><span class="panel-icon">🧾</span><h3>通报要点</h3></div><div class="exp-facts">${facts.join("")}</div></div>` : ""}
+    ${relatedDrawer}
     <div class="panel original-panel">
       <div class="panel-head"><span class="panel-icon">📄</span><h3>官方通报原文</h3></div>
       <div class="original exp-original">${content ? esc(content) : "（正文未抓取到，见官方链接）"}</div>

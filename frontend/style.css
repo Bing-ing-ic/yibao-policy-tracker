@@ -551,6 +551,11 @@ select:focus,input:focus{border-color:var(--teal2);box-shadow:0 0 0 3px var(--ac
 .exp-original::-webkit-scrollbar{width:8px}
 .exp-original::-webkit-scrollbar-thumb{background:var(--line);border-radius:8px}
 .exp-original::-webkit-scrollbar-thumb:hover{background:var(--ink2)}
+.exp-related{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 2px}
+.exp-related-label{font-size:12px;color:var(--ink2);font-weight:600}
+.exp-related-tag{font-size:12px;color:var(--teal);background:rgba(20,151,141,.08);border:1px solid rgba(20,151,141,.18);border-radius:9px;padding:3px 10px;line-height:1.5}
+.exp-related-more{font-size:12px;color:var(--ink2)}
+.exp-related-list{display:flex;flex-wrap:wrap;gap:8px}
 .drawer-close{position:sticky;top:0;float:right;width:34px;height:34px;border-radius:11px;border:1px solid var(--line);background:var(--surface);color:var(--ink2);font-size:16px;line-height:1}
 .drawer-close:hover{border-color:var(--teal2);color:var(--teal)}
 

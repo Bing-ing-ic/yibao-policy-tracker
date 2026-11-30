@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """曝光台抓取调度：案例通报 + 退出协议公告，写入 exposures 表。"""
+import json
 import re
 
 from . import config, database, sources, exposure, progress
@@ -31,13 +32,14 @@ def _save(conn, records):
         cur = conn.execute(
             """INSERT OR IGNORE INTO exposures(level, source_name, kind, org_name, org_type, region,
                    problem, penalty, exit_status, exit_type, amount, publish_date, title, url, summary,
-                   issue_no, issue_label, series, content)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   issue_no, issue_label, series, content, related_orgs)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 rec["level"], rec["source_name"], rec["kind"], rec["org_name"], rec["org_type"],
                 rec["region"], rec["problem"], rec["penalty"], rec["exit_status"], rec["exit_type"],
                 rec["amount"], rec["publish_date"], rec["title"], rec["url"], rec["summary"],
                 rec.get("issue_no"), rec.get("issue_label"), rec.get("series"), rec.get("content"),
+                rec.get("related_orgs"),
             ),
         )
         n += cur.rowcount
@@ -62,6 +64,23 @@ def backfill_exposure_content(conn, limit=None):
                 n += 1
         except Exception as e:
             print(f"[EXPOSURE-BACKFILL] {url} {e!r}")
+    conn.commit()
+    return n
+
+
+def backfill_related_orgs(conn):
+    """本地从已存正文提取本篇点名机构，回填 related_orgs（不联网）。"""
+    rows = conn.execute(
+        "SELECT id, content FROM exposures WHERE content IS NOT NULL AND content<>''"
+    ).fetchall()
+    n = 0
+    for r in rows:
+        related = exposure._extract_related_orgs(r["content"])
+        conn.execute(
+            "UPDATE exposures SET related_orgs=? WHERE id=?",
+            (json.dumps(related, ensure_ascii=False), r["id"]),
+        )
+        n += 1
     conn.commit()
     return n
 
