@@ -533,6 +533,15 @@ select:focus,input:focus{border-color:var(--teal2);box-shadow:0 0 0 3px var(--ac
 .exp-badge.noexit{background:var(--surface-3);color:var(--ink2)}
 .exp-badge.series{background:var(--violet-bg);color:var(--violet)}
 .exp-badge.issue{background:linear-gradient(135deg,#f6e7c8,#eed9a8);color:var(--gold);font-weight:700;border:1px solid rgba(181,121,10,.25)}
+.exp-badge.orgcount{background:var(--surface-3);color:var(--ink2);font-weight:600}
+.exp-doc-head{margin-bottom:4px}
+.exp-doc-title{font-size:14px;font-weight:600;color:var(--ink);line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-bottom:6px}
+.exp-orgs{display:flex;flex-direction:column;gap:10px;margin-top:10px}
+.exp-org-item{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:11px 13px}
+.exp-org-item.org-hit{border-color:var(--rose-line);background:var(--rose-soft)}
+.exp-org-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.exp-org-name{font-size:14px;font-weight:600;color:var(--ink);margin-right:auto}
+.exp-org-item .exp-row{margin-top:6px}
 #expSeriesChips .chip.active{background:linear-gradient(135deg,var(--orange),var(--rose));box-shadow:0 6px 16px var(--rose-border)}
 .exp-meta{font-size:12.5px;color:var(--ink2);display:flex;gap:16px;flex-wrap:wrap}
 .exp-title{font-size:12.5px;color:var(--ink2);margin:3px 0 1px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
