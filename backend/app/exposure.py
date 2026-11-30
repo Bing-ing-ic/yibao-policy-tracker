@@ -5,16 +5,16 @@ import re
 
 from . import sources
 
-ORG_SUFFIX_MED = ["医院", "卫生院", "卫生所", "卫生室", "医务室", "门诊部", "诊所", "社区卫生服务中心", "活动中心"]
+ORG_SUFFIX_MED = ["社区卫生服务中心", "保健院", "医院", "卫生院", "卫生所", "卫生室", "医务室", "门诊部", "诊所", "活动中心"]
 ORG_SUFFIX_DRUG = ["药店", "大药房", "药房", "店", "药业", "连锁"]
 
 ORG_NAME_RE = re.compile(
     r"([\u4e00-\u9fa5A-Za-z0-9（）()·、]{4,40}?"
-    r"(?:社区卫生服务中心|门诊部|医务室|卫生室|卫生所|卫生院|活动中心|大药房|药店|药房|药业|医院|诊所|连锁|公司|中心))"
+    r"(?:社区卫生服务中心|门诊部|医务室|卫生室|卫生所|卫生院|保健院|活动中心|大药房|药店|药房|药业|医院|诊所|连锁|公司|中心))"
 )
 AMOUNT_RE = re.compile(r"\d+\.?\d*\s*(?:万元|元)")
-# 编号分段：一、 二、 … / ## 一、
-SEG_RE = re.compile(r"(?:^|\n)\s*(?:##\s*)?[一二三四五六七八九十]+、")
+# 编号分段：一、 二、 … / ## 一、；编号前可为行首、空白或句号分号（正文常以“。一、”衔接）
+SEG_RE = re.compile(r"(?:^|[\s。；;])\s*(?:##\s*)?[一二三四五六七八九十]+、")
 
 # 期次：（第七期）/ 2022年第一期 / 第二期 ……
 ISSUE_RE = re.compile(r"第\s*([一二三四五六七八九十百零两\d]+)\s*期")
@@ -118,8 +118,9 @@ _ORG_PREFIX_RE = re.compile(
     r"起止时间|协议起止时间|中止原因|解除原因|医保服务协议|服务协议|医保协议"
 )
 
-# 强地址特征：出现在机构名内通常意味着多机构/地址混排的脏行
-_ADDR_RE = re.compile(r"街道|社区|村|小区|幢|商铺|号|乡|花苑|社区居民委员会")
+# 强地址特征：出现在机构名内通常意味着多机构/地址混排的脏行；
+# 仅认门牌/住址类词，行政区划（街道、社区、村、乡）属于合法机构名，不参与剔除。
+_ADDR_RE = re.compile(r"小区|幢|商铺|号|花苑|社区居民委员会|门牌|铺面|门面")
 
 
 def _strip_prefix(name):
@@ -242,12 +243,31 @@ def _problem(seg):
     return m.group(1).strip("，。、； ") if m else None
 
 
+_CASE_NAME_RE = re.compile(
+    r"^[\u4e00-\u9fa5A-Za-z0-9（）()·、]{4,40}?"
+    r"(?:社区卫生服务中心|门诊部|医务室|卫生室|卫生所|卫生院|保健院|活动中心|大药房|药店|药房|药业|医院|诊所|连锁|公司|中心)"
+    r"违规使用医疗保障基金案"
+)
+
+
+def _strip_case_name(sent):
+    """剥掉分句开头黏连的“XX机构违规使用医疗保障基金案”案名前缀。"""
+    if not sent:
+        return sent
+    return _CASE_NAME_RE.sub("", sent, count=1).strip("，。； ")
+
+
 def _penalty(seg):
-    # 优先取含处理动作的分句（退回/罚款/违约金/解除/中止/暂停/追回/移交）
-    for sent in re.split(r"[。；;\n]", seg):
-        if any(k in sent for k in ("责令退回", "退回违规", "罚款", "违约金", "解除", "中止", "暂停", "追回", "移交", "行政罚款")):
-            if not re.search(r"电话[:：]|地址|备注|未经允许", sent):
-                return sent.strip("，。； ")[:300]
+    # 两轮匹配：先取实质处罚动作句（退回/罚款/违约金/解除/中止/暂停/追回），移交句兜底
+    sentences = [s.strip("，。； ") for s in re.split(r"[。；;\n]", seg) if s.strip()]
+    for kw_group in (
+        ("责令退回", "退回违规", "罚款", "违约金", "解除", "中止", "暂停", "追回", "行政罚款"),
+        ("移交",),
+    ):
+        for sent in sentences:
+            if any(k in sent for k in kw_group):
+                if not re.search(r"电话[:：]|地址|备注|未经允许", sent):
+                    return _strip_case_name(sent)[:300]
     # 取“处理如下/处理结果/依据…：”之后
     m = re.search(r"(?:处理如下|处理结果|处罚如下|依据《[^》]+》[^：]*[:：])(.{20,300})", seg)
     if m and not re.search(r"电话[:：]|地址|备注", m.group(1)):
@@ -262,6 +282,7 @@ def extract_cases(title, content, level, url, publish_date, source_name):
         return out
     parts = [p.strip() for p in SEG_RE.split(content) if p and len(p.strip()) > 20]
     related = _extract_related_orgs(content)
+    seen_orgs = set()
     for seg in parts:
         m = ORG_NAME_RE.search(seg)
         if not m:
@@ -269,6 +290,9 @@ def extract_cases(title, content, level, url, publish_date, source_name):
         org = _extract_org(m.group(1))
         if not _valid_org(org):
             continue
+        if org in seen_orgs:
+            continue
+        seen_orgs.add(org)
         problem = _problem(seg)
         if problem:
             problem = problem.lstrip("的，。、； ")
