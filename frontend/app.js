@@ -677,24 +677,33 @@ function bindExpChips(wrapId, stateKey) {
   );
 }
 
+/* 筛选角标口径：与列表一致按通报篇数统计（一篇内任一机构命中即计一篇），避免角标家数与卡片条数对不上 */
+function docsMatching(pred) {
+  return DB.expDocs.filter((d) => d.orgs.some(pred));
+}
+
 function renderExpChips() {
   const s = window._expStats || {};
 
+  const caseDocs = docsMatching((o) => o.kind === "case").length;
+  const exitDocs = docsMatching((o) => o.kind === "exit").length;
   const kindOpts = [{ v: "", n: "全部" }];
-  if (s.case_total > 0) kindOpts.push({ v: "case", n: "违规案例", c: s.case_total });
-  if (s.exit_total > 0) kindOpts.push({ v: "exit", n: "退出协议", c: s.exit_total });
+  if (caseDocs > 0) kindOpts.push({ v: "case", n: "违规案例", c: caseDocs });
+  if (exitDocs > 0) kindOpts.push({ v: "exit", n: "退出协议", c: exitDocs });
   $("#expKindChips").innerHTML = kindOpts.map((o) => expChip(o.v, o.n, o.c, expState.kind === o.v)).join("");
   bindExpChips("expKindChips", "kind");
 
   const lvOpts = [{ v: "", n: "全部层级" }];
-  Object.entries(s.by_level || {}).forEach(([k, c]) => {
+  Object.keys(s.by_level || {}).forEach((k) => {
+    const c = docsMatching((o) => o.level === k).length;
     if (c > 0) lvOpts.push({ v: k, n: LEVEL_NAME[k] || k, c });
   });
   $("#expLevelChips").innerHTML = lvOpts.map((o) => expChip(o.v, o.n, o.c, expState.level === o.v)).join("");
   bindExpChips("expLevelChips", "level");
 
   const otOpts = [{ v: "", n: "全部类型" }];
-  Object.entries(s.org_type || {}).forEach(([k, c]) => {
+  Object.keys(s.org_type || {}).forEach((k) => {
+    const c = docsMatching((o) => o.org_type === k).length;
     if (c > 0) otOpts.push({ v: k, n: k, c });
   });
   $("#expTypeChips").innerHTML = otOpts.map((o) => expChip(o.v, o.n, o.c, expState.org_type === o.v)).join("");

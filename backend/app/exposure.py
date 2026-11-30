@@ -235,6 +235,16 @@ def _exit_row(status_text, reason):
     return status, etype
 
 
+def _dedup_amounts(seg):
+    """提取金额段并按“数值+单位”去重，剔除问题段与处理段重复出现的同一金额。"""
+    seen = []
+    for a in AMOUNT_RE.findall(seg):
+        key = re.sub(r"\s+", "", a)
+        if key not in seen:
+            seen.append(key)
+    return seen
+
+
 def _problem(seg):
     m = re.search(r"存在(.{4,120}?)(?:行为|问题|情形)", seg)
     if m:
@@ -297,7 +307,7 @@ def extract_cases(title, content, level, url, publish_date, source_name):
         if problem:
             problem = problem.lstrip("的，。、； ")
         penalty = _penalty(seg)
-        amounts = AMOUNT_RE.findall(seg)
+        amounts = _dedup_amounts(seg)
         exit_status, exit_type = _exit_state(seg)
         out.append(
             {
