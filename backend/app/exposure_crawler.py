@@ -31,16 +31,38 @@ def _save(conn, records):
         cur = conn.execute(
             """INSERT OR IGNORE INTO exposures(level, source_name, kind, org_name, org_type, region,
                    problem, penalty, exit_status, exit_type, amount, publish_date, title, url, summary,
-                   issue_no, issue_label, series)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   issue_no, issue_label, series, content)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 rec["level"], rec["source_name"], rec["kind"], rec["org_name"], rec["org_type"],
                 rec["region"], rec["problem"], rec["penalty"], rec["exit_status"], rec["exit_type"],
                 rec["amount"], rec["publish_date"], rec["title"], rec["url"], rec["summary"],
-                rec.get("issue_no"), rec.get("issue_label"), rec.get("series"),
+                rec.get("issue_no"), rec.get("issue_label"), rec.get("series"), rec.get("content"),
             ),
         )
         n += cur.rowcount
+    return n
+
+
+def backfill_exposure_content(conn, limit=None):
+    """存量曝光记录按 URL 重抓通报正文，回填 content（已存在记录不会走新抓取的 INSERT）。"""
+    fetcher = sources.Fetcher()
+    rows = conn.execute(
+        "SELECT DISTINCT url, level FROM exposures WHERE url IS NOT NULL AND (content IS NULL OR content='')"
+    ).fetchall()
+    n = 0
+    for row in rows:
+        if limit and n >= limit:
+            break
+        url, level = row["url"], row["level"]
+        try:
+            _, _, _, content = sources.fetch_detail(fetcher, level, url)
+            if content:
+                conn.execute("UPDATE exposures SET content=? WHERE url=?", (content, url))
+                n += 1
+        except Exception as e:
+            print(f"[EXPOSURE-BACKFILL] {url} {e!r}")
+    conn.commit()
     return n
 
 

@@ -265,13 +265,14 @@ def extract_cases(title, content, level, url, publish_date, source_name):
                 "title": title,
                 "url": url,
                 "summary": (problem or penalty or seg[:120])[:160],
+                "content": content,
                 **parse_issue(title, level, "case", source_name),
             }
         )
     return out
 
 
-def _row_record(org, reason, title, level, url, date, name, summary):
+def _row_record(org, reason, title, level, url, date, name, summary, content=None):
     status, etype = _exit_row(reason or title, reason)
     return {
         "level": level,
@@ -289,11 +290,12 @@ def _row_record(org, reason, title, level, url, date, name, summary):
         "title": title,
         "url": url,
         "summary": summary or title,
+        "content": content,
         **parse_issue(title, level, "exit", name),
     }
 
 
-def _exit_from_html(html, title, level, url, date, name):
+def _exit_from_html(html, title, level, url, date, name, content=None):
     """解析公告正文表格：机构名列 + 原因列（主动/被动、解除/中止）。"""
     out = []
     if not html:
@@ -315,14 +317,14 @@ def _exit_from_html(html, title, level, url, date, name):
             if re.search(r"主动|自愿|违规|解除|中止|终止|暂停", c):
                 reason += c + " "
         if org:
-            out.append(_row_record(org, reason, title, level, url, date, name, title))
+            out.append(_row_record(org, reason, title, level, url, date, name, title, content))
     return out
 
 
 def extract_exit_notice(title, content, level, url, publish_date, source_name, html=None):
     """退出协议公告：优先正文表格名单，回退标题/正文机构抽取；无具名机构记“未列明具体机构”。"""
     # 1) HTML 表格名单（玉溪 / 红塔等城市公告名单表）
-    records = _exit_from_html(html, title, level, url, publish_date, source_name)
+    records = _exit_from_html(html, title, level, url, publish_date, source_name, content)
     # 2) 标题 / 正文回退抽机构（标题缺失时表格优先）
     if not records:
         org = _org_from_text(title) or _org_from_text(content)
@@ -346,6 +348,7 @@ def extract_exit_notice(title, content, level, url, publish_date, source_name, h
                 "title": title,
                 "url": url,
                 "summary": title,
+                "content": content,
                 **parse_issue(title, level, "exit", source_name),
             }
         ]

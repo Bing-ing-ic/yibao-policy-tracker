@@ -101,7 +101,7 @@ jobs:
           test -f frontend/index.html
           test -f frontend/app.js
           test -f frontend/style.css
-          for f in policies.json policy_details.json exposures.json stats.json facets.json exposure_stats.json; do
+          for f in policies.json policy_details.json exposures.json exposure_details.json stats.json facets.json exposure_stats.json; do
             test -f "frontend/data/$f"
             python -c "import json,sys; json.load(open('frontend/data/$f', encoding='utf-8'))"
           done

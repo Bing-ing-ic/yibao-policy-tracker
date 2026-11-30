@@ -88,6 +88,7 @@ def init_db():
             issue_no       INTEGER,               -- 期次序号（第X期转数字，便于排序/筛选）
             issue_label    TEXT,                   -- 期次原文，如“第七期”
             series         TEXT,                   -- 通报系列/专题
+            content        TEXT,                   -- 官方通报原文全文（纯文本，详情抽屉按需加载）
             fetched_at     TEXT DEFAULT (datetime('now','localtime')),
             UNIQUE(url, org_name)
         );
@@ -136,6 +137,7 @@ def init_db():
         ("issue_no", "INTEGER"),
         ("issue_label", "TEXT"),
         ("series", "TEXT"),
+        ("content", "TEXT"),
     ):
         if col not in existing_exp:
             cur.execute(f"ALTER TABLE exposures ADD COLUMN {col} {ddl}")

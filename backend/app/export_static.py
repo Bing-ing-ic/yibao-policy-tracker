@@ -75,7 +75,14 @@ def _export_exposures(conn):
     rows = conn.execute(
         "SELECT * FROM exposures ORDER BY publish_date DESC, id DESC"
     ).fetchall()
-    return [dict(r) for r in rows]
+    exposures, details = [], {}
+    for r in rows:
+        d = dict(r)
+        # 通报全文随详情包按 id 索引、抽屉按需懒加载，不进首屏列表包
+        details[str(d["id"])] = {"content": d.get("content")}
+        d.pop("content", None)
+        exposures.append(d)
+    return exposures, details
 
 
 def _export_stats(conn, policies):
@@ -149,7 +156,7 @@ def export():
         database.init_db()
         exposure.backfill_issues(conn)
         policies, details = _export_policies(conn)
-        exposures = _export_exposures(conn)
+        exposures, exp_details = _export_exposures(conn)
         stats = _export_stats(conn, policies)
         facets = _export_facets(conn)
         exposure_stats = _export_exposure_stats(conn)
@@ -167,6 +174,7 @@ def export():
     dump("policies.json", policies)
     dump("policy_details.json", details)
     dump("exposures.json", exposures)
+    dump("exposure_details.json", exp_details)
     dump("stats.json", stats)
     dump("facets.json", facets)
     dump("exposure_stats.json", exposure_stats)

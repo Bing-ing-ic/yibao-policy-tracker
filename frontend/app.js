@@ -93,8 +93,9 @@ const QUICK_TAGS = [
 const LOW_RELEVANCE = ["遴选公务员", "面试", "大赛", "获奖名单", "公示名单", "网站升级", "平台升级维护", "小程序登录", "答疑", "筹备公告"];
 
 /* ---------------- 静态数据缓存 ---------------- */
-const DB = { stats: null, facets: null, expStats: null, policies: [], exposures: [], details: {} };
+const DB = { stats: null, facets: null, expStats: null, policies: [], exposures: [], details: {}, expDetails: {} };
 let _detailsPromise = null;
+let _expDetailsPromise = null;
 
 async function loadJSON(path, fallback) {
   try {
@@ -146,6 +147,19 @@ function loadDetails() {
 }
 function getDetail(id) {
   return DB.details[String(id)] || {};
+}
+
+/* 曝光通报全文包（官方原文）按需懒加载，仅在打开曝光抽屉时取一次并缓存 */
+function loadExpDetails() {
+  if (_expDetailsPromise) return _expDetailsPromise;
+  _expDetailsPromise = loadJSON("data/exposure_details.json", {}).then(function (d) {
+    DB.expDetails = d && typeof d === "object" ? d : {};
+    return DB.expDetails;
+  });
+  return _expDetailsPromise;
+}
+function getExpDetail(id) {
+  return DB.expDetails[String(id)] || {};
 }
 
 function toast(msg) {
@@ -689,7 +703,7 @@ function loadExposures() {
     if (e.problem) rows.push(`<div class="exp-row"><b>违规问题</b>${hiKw(e.problem, expState.keyword)}</div>`);
     if (e.penalty) rows.push(`<div class="exp-row"><b>处理结果</b>${hiKw(e.penalty, expState.keyword)}</div>`);
     if (e.amount) rows.push(`<div class="exp-row"><b>涉及金额</b>${hiKw(e.amount, expState.keyword)}</div>`);
-    return `<div class="exp-card ${expHit ? "exp-hit" : ""}">
+    return `<div class="exp-card ${expHit ? "exp-hit" : ""}" data-exp-id="${e.id}" role="button" tabindex="0">
       <div class="exp-top">
         <div class="exp-org">${hiKw(e.org_name || "未列明机构", expState.keyword)}</div>
         ${exitBadge}
@@ -707,8 +721,25 @@ function loadExposures() {
         ${safeUrl(e.url) ? `<a class="exp-link" href="${safeUrl(e.url)}" target="_blank" rel="noopener">官方原文 ↗</a>` : ""}
       </div>
       ${rows.join("")}
+      <div class="exp-foot">
+        <button class="exp-detail-btn" data-exp-open="${e.id}">查看详情 · 官方原文 ▾</button>
+      </div>
     </div>`;
   }).join("");
+
+  $$("#exposureList .exp-card").forEach((card) => {
+    const id = +card.dataset.expId;
+    card.addEventListener("click", (ev) => {
+      if (ev.target.closest("a,button")) return;
+      openExposureDetail(id);
+    });
+    card.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openExposureDetail(id); }
+    });
+  });
+  $$("#exposureList [data-exp-open]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => { ev.stopPropagation(); openExposureDetail(+btn.dataset.expOpen); });
+  });
 
   $("#expPager").innerHTML = expState.total > expState.size
     ? `<button class="btn ghost" id="expPrev" ${expState.page <= 1 ? "disabled" : ""}>上一页</button>
@@ -976,6 +1007,57 @@ async function openDetail(id) {
     toast(FAVS.has(p.id) ? "已加入收藏" : "已取消收藏");
   });
 }
+async function openExposureDetail(id) {
+  const raw = DB.exposures.find((x) => x.id === +id);
+  if (!raw) { toast("未找到该曝光记录"); return; }
+  await loadExpDetails();
+  const e = Object.assign({}, raw, getExpDetail(id));
+
+  const exitBadge = e.exit_type === "主动"
+    ? `<span class="exp-badge exit-active">主动·${esc(e.exit_status)}</span>`
+    : e.exit_status === "未退出协议"
+      ? `<span class="exp-badge noexit">未退出协议</span>`
+      : `<span class="exp-badge exit-passive">${esc(e.exit_status)} · 被动</span>`;
+
+  const badges = [
+    `<span class="exp-badge level-${e.level}">${LEVEL_NAME[e.level]}</span>`,
+    `<span class="exp-badge org">${esc(e.org_type || "其他")}</span>`,
+    `<span class="exp-badge org">${e.kind === "case" ? "违规案例" : "退出协议"}</span>`,
+    `<span class="exp-badge series">${esc(e._series || "其他通报")}</span>`,
+    e._issueLabel ? `<span class="exp-badge issue">${esc((e.publish_date || "").slice(0, 4))}·${esc(e._issueLabel)}</span>` : "",
+    exitBadge,
+  ].filter(Boolean).join("");
+
+  const facts = [];
+  if (e.problem) facts.push(`<div class="kv"><b>违规问题</b><span>${esc(e.problem)}</span></div>`);
+  if (e.penalty) facts.push(`<div class="kv"><b>处理结果</b><span>${esc(e.penalty)}</span></div>`);
+  if (e.amount) facts.push(`<div class="kv"><b>涉及金额</b><span>${esc(e.amount)}</span></div>`);
+
+  const content = (e.content || "").trim();
+  const officialLink = safeUrl(e.url)
+    ? `<a class="link-official" href="${safeUrl(e.url)}" target="_blank" rel="noopener">前往官方原文 ↗</a>`
+    : `<span class="muted">暂无官方原文链接</span>`;
+
+  $("#drawer").innerHTML = `
+    <button class="drawer-close" id="drawerClose" aria-label="关闭">✕</button>
+    <div class="badges">${badges}</div>
+    <h2 style="margin-top:12px">${esc(e.org_name || "未列明机构")}</h2>
+    <div class="d-meta">
+      <span>通报日期：${esc(e.publish_date || "—")}</span>
+      ${officialLink}
+    </div>
+    ${e.title ? `<div class="exp-title" style="margin:10px 0 4px">${esc(e.title)}</div>` : ""}
+    ${facts.length ? `<div class="panel"><div class="panel-head"><span class="panel-icon">🧾</span><h3>通报要点</h3></div><div class="exp-facts">${facts.join("")}</div></div>` : ""}
+    <div class="panel original-panel">
+      <div class="panel-head"><span class="panel-icon">📄</span><h3>官方通报原文</h3></div>
+      <div class="original exp-original">${content ? esc(content) : "（正文未抓取到，见官方链接）"}</div>
+      ${safeUrl(e.url) ? `<a class="link-official" href="${safeUrl(e.url)}" target="_blank" rel="noopener">前往官方原文 ↗</a>` : ""}
+    </div>`;
+  $("#drawer").classList.remove("hidden");
+  $("#drawerMask").classList.remove("hidden");
+  $("#drawerClose").addEventListener("click", closeDrawer);
+}
+
 function closeDrawer() {
   $("#drawer").classList.add("hidden");
   $("#drawerMask").classList.add("hidden");
