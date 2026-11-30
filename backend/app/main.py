@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """FastAPI 入口：政策数据 API + 静态前端托管。"""
 import json
+import os
 import re
 import threading
 import time
@@ -32,12 +33,17 @@ def _hash_pwd(pwd: str, salt: str) -> str:
 
 
 def _ensure_password():
-    """首次启动初始化默认密码 admin123（哈希存储，登录后建议修改）。"""
+    """首次启动初始化管理口令：优先读取环境变量 ADMIN_INITIAL_PASSWORD；
+    未配置则生成随机初始口令并标记登录后必须修改，不在代码中内置固定默认口令。"""
     salt = database.get_setting("admin_salt")
     if not salt:
         salt = secrets.token_hex(16)
         database.set_setting("admin_salt", salt)
-        database.set_setting("admin_password_hash", _hash_pwd("admin123", salt))
+        initial = os.environ.get("ADMIN_INITIAL_PASSWORD", "").strip()
+        if not initial:
+            initial = secrets.token_urlsafe(12)
+            print(f"[auth] 未设置 ADMIN_INITIAL_PASSWORD，已生成随机初始口令：{initial}（首次登录后请在设置中尽快修改）")
+        database.set_setting("admin_password_hash", _hash_pwd(initial, salt))
         database.set_setting("must_change_password", "1")
     return salt
 
