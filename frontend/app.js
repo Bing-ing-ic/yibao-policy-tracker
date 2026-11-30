@@ -619,9 +619,13 @@ function latestExposureIssue() {
 function loadExposureStats() {
   const s = DB.expStats;
   window._expStats = s;
-  $("#exposureCount").textContent = s.case_total + s.exit_total;
+  // 总览口径：按通报篇数（URL 去重），一篇含多家机构不重复计篇；旧包缺字段时退回机构总数兜底
+  const docTotal = (Number(s.case_docs) || 0) + (Number(s.exit_docs) || 0)
+    || (Number(s.case_total) || 0) + (Number(s.exit_total) || 0);
+  $("#exposureCount").textContent = docTotal;
   const li = latestExposureIssue();
   $("#exposureStats").innerHTML =
+    `<span>通报 <b>${docTotal}</b>篇</span>` +
     `<span>违规案例 <b>${s.case_total}</b>家</span>` +
     `<span>解除/中止协议 <b>${s.passive_exit}</b>家（被动）</span>` +
     `<span>主动退出 <b>${s.active_exit}</b>家</span>` +
@@ -1415,7 +1419,9 @@ function renderDashboard() {
   const llm = rows.filter((p) => p.ai_type === "llm").length;
   const aiPct = rows.length ? Math.round(llm / rows.length * 100) : 0;
   const exp = DB.expStats || {};
-  const expTotal = (Number(exp.case_total) || 0) + (Number(exp.exit_total) || 0);
+  // 首页总览按通报篇数（URL 去重）；旧包缺字段时退回机构总数兜底
+  const expTotal = (Number(exp.case_docs) || 0) + (Number(exp.exit_docs) || 0)
+    || (Number(exp.case_total) || 0) + (Number(exp.exit_total) || 0);
   const avgRel = rows.length ? Math.round(rows.reduce((s, p) => s + (Number(p.relevance) || 0), 0) / rows.length) : 0;
   const recent = last12Months().reduce((s, m) => s + m.count, 0);
   const setNum = (sel, v) => { const e = $(sel); if (e) { e.dataset.target = String(v); countUp(e); } };

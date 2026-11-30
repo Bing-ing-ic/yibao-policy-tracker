@@ -126,12 +126,21 @@ def _export_facets(conn):
 
 def _export_exposure_stats(conn):
     es = {"case_total": 0, "exit_total": 0, "passive_exit": 0, "active_exit": 0,
+          "case_docs": 0, "exit_docs": 0, "doc_total": 0,
           "by_level": {}, "org_type": {}}
     for r in conn.execute("SELECT kind, COUNT(*) n FROM exposures GROUP BY kind").fetchall():
         if r["kind"] == "case":
             es["case_total"] = r["n"]
         else:
             es["exit_total"] = r["n"]
+    # 通报篇数：按 URL 去重（一篇典型案例通报含多家机构，只计一篇，避免拆分放大总览统计）
+    es["case_docs"] = conn.execute(
+        "SELECT COUNT(DISTINCT url) c FROM exposures WHERE kind='case' AND url IS NOT NULL AND url<>''"
+    ).fetchone()["c"]
+    es["exit_docs"] = conn.execute(
+        "SELECT COUNT(DISTINCT url) c FROM exposures WHERE kind='exit' AND url IS NOT NULL AND url<>''"
+    ).fetchone()["c"]
+    es["doc_total"] = es["case_docs"] + es["exit_docs"]
     for r in conn.execute(
         "SELECT exit_type, COUNT(*) n FROM exposures WHERE kind='exit' GROUP BY exit_type"
     ).fetchall():
