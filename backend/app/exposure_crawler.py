@@ -30,12 +30,14 @@ def _save(conn, records):
             continue
         cur = conn.execute(
             """INSERT OR IGNORE INTO exposures(level, source_name, kind, org_name, org_type, region,
-                   problem, penalty, exit_status, exit_type, amount, publish_date, title, url, summary)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   problem, penalty, exit_status, exit_type, amount, publish_date, title, url, summary,
+                   issue_no, issue_label, series)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 rec["level"], rec["source_name"], rec["kind"], rec["org_name"], rec["org_type"],
                 rec["region"], rec["problem"], rec["penalty"], rec["exit_status"], rec["exit_type"],
                 rec["amount"], rec["publish_date"], rec["title"], rec["url"], rec["summary"],
+                rec.get("issue_no"), rec.get("issue_label"), rec.get("series"),
             ),
         )
         n += cur.rowcount

@@ -15,7 +15,7 @@
 import json
 import os
 
-from . import config, database
+from . import config, database, exposure
 
 
 def _j(v):
@@ -146,6 +146,8 @@ def _export_exposure_stats(conn):
 def export():
     conn = database.get_conn()
     try:
+        database.init_db()
+        exposure.backfill_issues(conn)
         policies, details = _export_policies(conn)
         exposures = _export_exposures(conn)
         stats = _export_stats(conn, policies)

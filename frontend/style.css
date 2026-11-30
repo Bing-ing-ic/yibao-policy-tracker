@@ -501,6 +501,8 @@ select:focus,input:focus{border-color:var(--teal2);box-shadow:0 0 0 3px var(--ac
 .exposure-sub{font-size:12px;color:var(--ink3)}
 .exposure-total{display:flex;gap:16px;font-size:13px;color:var(--ink2);flex-wrap:wrap}
 .exposure-total b{color:var(--rose);font-size:16px;margin-right:4px;font-family:var(--font-num)}
+.latest-issue{display:inline-flex;align-items:center;gap:6px;padding:3px 12px;border-radius:13px;background:linear-gradient(135deg,#f6e7c8,#eed9a8);color:var(--gold);font-weight:600;border:1px solid rgba(181,121,10,.25)}
+.latest-issue b{color:var(--gold);font-size:13px;margin:0;font-family:var(--font-num)}
 .exposure-filters{display:flex;flex-wrap:wrap;gap:16px 22px;align-items:end;padding:18px 22px;background:var(--glass);border:1px solid var(--line);border-radius:var(--radius);backdrop-filter:blur(10px);box-shadow:var(--shadow)}
 .exposure-filters .filter-group.grow{flex:1;min-width:220px}
 .exposure-list{display:flex;flex-direction:column;gap:12px;margin:0 auto;max-height:560px;overflow-y:auto;padding-right:4px}
@@ -529,7 +531,11 @@ select:focus,input:focus{border-color:var(--teal2);box-shadow:0 0 0 3px var(--ac
 .exp-badge.exit-passive{background:var(--orange-bg);color:var(--rose-text)}
 .exp-badge.exit-active{background:var(--violet-bg);color:var(--violet)}
 .exp-badge.noexit{background:var(--surface-3);color:var(--ink2)}
+.exp-badge.series{background:var(--violet-bg);color:var(--violet)}
+.exp-badge.issue{background:linear-gradient(135deg,#f6e7c8,#eed9a8);color:var(--gold);font-weight:700;border:1px solid rgba(181,121,10,.25)}
+#expSeriesChips .chip.active{background:linear-gradient(135deg,var(--orange),var(--rose));box-shadow:0 6px 16px var(--rose-border)}
 .exp-meta{font-size:12.5px;color:var(--ink2);display:flex;gap:16px;flex-wrap:wrap}
+.exp-title{font-size:12.5px;color:var(--ink2);margin:3px 0 1px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .exp-row{font-size:13.5px;line-height:1.7;margin-top:7px;color:var(--ink)}
 .exp-row b{color:var(--ink2);font-weight:600;margin-right:6px}
 .exp-link{font-size:12.5px;color:var(--blue)}

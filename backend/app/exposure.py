@@ -15,6 +15,79 @@ AMOUNT_RE = re.compile(r"\d+\.?\d*\s*(?:万元|元)")
 # 编号分段：一、 二、 … / ## 一、
 SEG_RE = re.compile(r"(?:^|\n)\s*(?:##\s*)?[一二三四五六七八九十]+、")
 
+# 期次：（第七期）/ 2022年第一期 / 第二期 ……
+ISSUE_RE = re.compile(r"第\s*([一二三四五六七八九十百零两\d]+)\s*期")
+_CN_DIGIT = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
+             "六": 6, "七": 7, "八": 8, "九": 9}
+
+
+def _cn_to_int(s):
+    """中文/阿拉伯数字期号转 int；无法解析返回 None。"""
+    if not s:
+        return None
+    if s.isdigit():
+        return int(s)
+    if "十" in s:
+        left, _, right = s.partition("十")
+        tens = _CN_DIGIT.get(left, 1) if left else 1
+        ones = _CN_DIGIT.get(right, 0) if right else 0
+        return tens * 10 + ones
+    val = 0
+    hit = False
+    for ch in s:
+        if ch in _CN_DIGIT:
+            val = val * 10 + _CN_DIGIT[ch]
+            hit = True
+    return val if hit else None
+
+
+def _series(title, level, kind, source_name):
+    """按标题/层级归类通报系列，便于按期次分组与筛选。"""
+    t = title or ""
+    if kind == "exit":
+        return "退出协议公告"
+    if "百日行动" in t:
+        return "百日行动专项"
+    if "生育" in t:
+        return "生育保险专项"
+    if level == "national":
+        return "国家典型案例"
+    if level == "municipal" and "典型案例" in t:
+        return "玉溪市典型案例"
+    if "案例通报" in t or "典型案例" in t:
+        return "省级案例通报"
+    return "其他通报"
+
+
+def parse_issue(title, level, kind, source_name):
+    """从标题解析期次与系列。
+
+    返回 {"issue_no": int|None, "issue_label": str|None, "series": str}；
+    标题中无“第X期”时 issue 字段留空，不硬造期号。
+    """
+    series = _series(title, level, kind, source_name)
+    m = ISSUE_RE.search(title or "")
+    if not m:
+        return {"issue_no": None, "issue_label": None, "series": series}
+    num = _cn_to_int(m.group(1))
+    if num is None:
+        return {"issue_no": None, "issue_label": None, "series": series}
+    return {"issue_no": num, "issue_label": f"第{m.group(1)}期", "series": series}
+
+
+def backfill_issues(conn):
+    """按标题回填存量记录的期次/系列字段（幂等，可重复执行）。"""
+    rows = conn.execute(
+        "SELECT id, title, level, kind, source_name FROM exposures"
+    ).fetchall()
+    for r in rows:
+        f = parse_issue(r["title"], r["level"], r["kind"], r["source_name"])
+        conn.execute(
+            "UPDATE exposures SET issue_no=?, issue_label=?, series=? WHERE id=?",
+            (f["issue_no"], f["issue_label"], f["series"], r["id"]),
+        )
+    conn.commit()
+
 
 def org_type(name):
     # 医疗机构后缀优先（“XX药房…诊所”这类混排应判医疗机构）
@@ -192,6 +265,7 @@ def extract_cases(title, content, level, url, publish_date, source_name):
                 "title": title,
                 "url": url,
                 "summary": (problem or penalty or seg[:120])[:160],
+                **parse_issue(title, level, "case", source_name),
             }
         )
     return out
@@ -215,6 +289,7 @@ def _row_record(org, reason, title, level, url, date, name, summary):
         "title": title,
         "url": url,
         "summary": summary or title,
+        **parse_issue(title, level, "exit", name),
     }
 
 
@@ -271,6 +346,7 @@ def extract_exit_notice(title, content, level, url, publish_date, source_name, h
                 "title": title,
                 "url": url,
                 "summary": title,
+                **parse_issue(title, level, "exit", source_name),
             }
         ]
     # 同公告同机构去重（噪声表格行 / 表格与标题回退可能重复）

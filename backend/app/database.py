@@ -85,6 +85,9 @@ def init_db():
             title          TEXT,
             url            TEXT NOT NULL,
             summary        TEXT,
+            issue_no       INTEGER,               -- 期次序号（第X期转数字，便于排序/筛选）
+            issue_label    TEXT,                   -- 期次原文，如“第七期”
+            series         TEXT,                   -- 通报系列/专题
             fetched_at     TEXT DEFAULT (datetime('now','localtime')),
             UNIQUE(url, org_name)
         );
@@ -127,6 +130,15 @@ def init_db():
     ):
         if col not in existing:
             cur.execute(f"ALTER TABLE analysis ADD COLUMN {col} {ddl}")
+    # 老库迁移：exposures 补齐期次/系列列
+    existing_exp = {r["name"] for r in cur.execute("PRAGMA table_info(exposures)")}
+    for col, ddl in (
+        ("issue_no", "INTEGER"),
+        ("issue_label", "TEXT"),
+        ("series", "TEXT"),
+    ):
+        if col not in existing_exp:
+            cur.execute(f"ALTER TABLE exposures ADD COLUMN {col} {ddl}")
     # 默认设置：LLM 开关以进程环境/显式配置为准；仓库干净库默认规则解读，避免云端 runner 误读本地旧设置。
     defaults = {
         "schedule": config.DEFAULT_SCHEDULE,
