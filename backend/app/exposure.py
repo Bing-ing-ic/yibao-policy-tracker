@@ -99,6 +99,32 @@ def org_type(name):
     return "其他机构"
 
 
+# 玉溪本地区县（自治县用简称别名兜底），按机构名首段匹配；省外机构留空
+_YUXI_DISTRICTS = ["红塔区", "江川区", "澄江市", "通海县", "易门县", "华宁县",
+                   "峨山彝族自治县", "新平彝族傣族自治县", "元江哈尼族彝族傣族自治县",
+                   "元江县", "峨山县", "新平县"]
+
+
+def _region(name):
+    if not name:
+        return None
+    for d in _YUXI_DISTRICTS:
+        if d in name:
+            return d
+    return None
+
+
+def _balance_parens(name):
+    """未闭合左括号（无对应右括号）说明括号内是混排的第二机构，截断到左括号前保留主机构。"""
+    if not name:
+        return name
+    opens = [i for i, ch in enumerate(name) if ch in "（("]
+    closes = name.count("）") + name.count(")")
+    if len(opens) > closes and opens:
+        name = name[:opens[0]]
+    return name
+
+
 def _clean_org(name):
     name = re.sub(r"^[一二三四五六七八九十]+、", "", name)
     name = re.sub(r"^第?\d+号?", "", name)
@@ -107,6 +133,7 @@ def _clean_org(name):
     # 剔除搬迁 / 装修等原因词
     name = re.sub(r"经营地址搬迁|店面装修升级|地址搬迁|搬迁|装修升级", "", name)
     name = name.replace("行政相对人名称", "")
+    name = _balance_parens(name)
     name = re.sub(r"^[：:、\s]+", "", name)
     return name.strip("，。、； ")
 
@@ -153,11 +180,22 @@ _ORG_STOP = ("医保局", "医保中心", "医疗保障局", "医疗保险中心
              "部分", "若干", "相关机构", "某机构",
              "某药店", "某公司", "某医院", "职业开药人", "参保人", "个人")
 
+# 叙述句 / 自然人主体碎片特征：命中即不是规范机构名（刑事判例、参保人骗保案的句子被误当机构）
+_ORG_BAD_RE = re.compile(
+    r"被告人|某某|潘某|毛某|程某|赵某|刘某|史某|周某|杨某|刘某某|王某某|杨某某|"
+    r"职工|村医|医务人员|工作人员|法定代表人|法人代表|"
+    r"先后两次到|先后四次到|先后两次|发现该|实际控制|合伙出资|承包|发放至|"
+    r"属地医保部门|医保部门将|门诊开具|开具处方|就诊|冒名|"
+    r"某卫生院|某医院|某药店|某公司|某机构|两家公司|3家公司|三家公司|该公司"
+)
+
 
 def _valid_org(name):
     if not name or len(name) < 4:
         return False
     if any(k in name for k in _ORG_STOP):
+        return False
+    if _ORG_BAD_RE.search(name):
         return False
     if _ADDR_RE.search(name):
         return False
@@ -245,12 +283,35 @@ def _dedup_amounts(seg):
     return seen
 
 
+# 违规动作关键词：主句式未命中时兜底抽取问题描述，避免把处罚/移交句当问题
+_PROBLEM_ACTION_RE = re.compile(
+    r"违规使用医疗保障基金|骗取生育津贴|骗取医保基金|骗取医疗保险基金|串换药品|串换为医保药品|"
+    r"虚构劳动关系|虚假入职|虚假申报|虚假诊断|虚开处方|隐瞒第三方责任人|隐瞒因工受伤|"
+    r"分解收费|超标准收费|重复收费|套取|套现|冒名|挂靠|扩大医保个人账户适用范围|医保个人账户|"
+    r"超医保支付范围|纳入医保基金结算|超范围结算"
+)
+
+
 def _problem(seg):
     m = re.search(r"存在(.{4,120}?)(?:行为|问题|情形)", seg)
     if m:
         return m.group(1).strip("，。、； ")
     m = re.search(r"涉嫌(.{4,80}?)(?:行为|问题|情形)", seg)
-    return m.group(1).strip("，。、； ") if m else None
+    if m:
+        return m.group(1).strip("，。、； ")
+    # 兜底：命中违规动作词后取紧随的描述短句（截至句读）
+    m = _PROBLEM_ACTION_RE.search(seg)
+    if m:
+        tail = re.split(r"[。；;，,]", seg[m.end():], maxsplit=1)[0]
+        # 案名在“案”字收尾，其后黏连的叙述/日期不纳入问题描述
+        case_idx = tail.find("案")
+        if case_idx >= 0:
+            tail = tail[:case_idx]
+        desc = (m.group(0) + tail).strip("，。、； 案")
+        desc = re.sub(r"\d{4}年\d{1,2}月\d{1,2}日?.*$", "", desc).strip("，。、； ")
+        if len(desc) >= 4:
+            return desc[:80]
+    return None
 
 
 _CASE_NAME_RE = re.compile(
@@ -316,7 +377,7 @@ def extract_cases(title, content, level, url, publish_date, source_name):
                 "kind": "case",
                 "org_name": org,
                 "org_type": org_type(org),
-                "region": None,
+                "region": _region(org),
                 "problem": problem,
                 "penalty": penalty,
                 "exit_status": exit_status,
@@ -342,7 +403,7 @@ def _row_record(org, reason, title, level, url, date, name, summary, content=Non
         "kind": "exit",
         "org_name": org,
         "org_type": org_type(org),
-        "region": None,
+        "region": _region(org),
         "problem": None,
         "penalty": status,
         "exit_status": status,
@@ -402,7 +463,7 @@ def extract_exit_notice(title, content, level, url, publish_date, source_name, h
                 "kind": "exit",
                 "org_name": org,
                 "org_type": org_type(org),
-                "region": None,
+                "region": _region(org),
                 "problem": None,
                 "penalty": exit_status,
                 "exit_status": exit_status,
