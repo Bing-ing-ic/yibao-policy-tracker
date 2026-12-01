@@ -528,6 +528,7 @@ select:focus,input:focus{border-color:var(--teal2);box-shadow:0 0 0 3px var(--ac
 .exp-badge.level-provincial{background:var(--lv2-bg);color:var(--lv2)}
 .exp-badge.level-municipal{background:var(--lv3-bg);color:var(--lv3)}
 .exp-badge.org{background:var(--surface-3);color:var(--ink2)}
+.exp-badge.region{background:#eaf2fd;color:var(--blue-text)}
 .exp-badge.exit-passive{background:var(--orange-bg);color:var(--rose-text)}
 .exp-badge.exit-active{background:var(--violet-bg);color:var(--violet)}
 .exp-badge.noexit{background:var(--surface-3);color:var(--ink2)}

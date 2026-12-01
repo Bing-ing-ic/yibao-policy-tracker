@@ -758,6 +758,7 @@ function orgItemHtml(e, kw, hit) {
   return `<div class="exp-org-item${hit ? " org-hit" : ""}">
     <div class="exp-org-top">
       <span class="exp-org-name">${hiKw(e.org_name || "未列明机构", kw)}</span>
+      ${e.region ? `<span class="exp-badge region">${esc(e.region)}</span>` : ""}
       <span class="exp-badge org">${esc(e.org_type || "其他")}</span>
       ${exitBadgeHtml(e)}
     </div>
@@ -1124,6 +1125,7 @@ async function openExposureDetail(id) {
     return `<div class="exp-org-item">
       <div class="exp-org-top">
         <span class="exp-org-name">${esc(d.org_name || "未列明机构")}</span>
+        ${d.region ? `<span class="exp-badge region">${esc(d.region)}</span>` : ""}
         <span class="exp-badge org">${esc(d.org_type || "其他")}</span>
         ${exitBadgeHtml(d)}
       </div>
