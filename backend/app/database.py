@@ -156,6 +156,17 @@ def init_db():
     }
     for k, v in defaults.items():
         cur.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", (k, v))
+
+    # 旧版无日期模型别名升级到当前免费 Flash 模型；用户显式填写的带日期模型或其他模型不覆盖。
+    legacy_model_row = cur.execute(
+        "SELECT value FROM settings WHERE key='llm_model'"
+    ).fetchone()
+    if legacy_model_row and (legacy_model_row["value"] or "").strip() == "glm-4-flash":
+        cur.execute(
+            "UPDATE settings SET value=? WHERE key='llm_model'",
+            (config.LLM_MODEL,),
+        )
+
     conn.commit()
     conn.close()
 

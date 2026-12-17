@@ -13,6 +13,7 @@ from . import config, database
 _llm_called = 0
 _llm_attempted = 0
 _llm_called_by_level = {}
+_last_llm_error = None
 
 # ------------------------------------------------------------ 主题词典
 TOPIC_DICT = [
@@ -438,27 +439,183 @@ def _sanitize_llm(parsed, content):
     return parsed
 
 
+# 旧版无日期别名统一升级；带日期的历史模型 ID（如 glm-4-flash-250414）保持不变。
+LEGACY_LLM_MODELS = {
+    "glm-4-flash": "glm-4.7-flash",
+}
+
+
+class LLMCallError(RuntimeError):
+    def __init__(self, message, status=None, code=None, retryable=False, body=None):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.retryable = retryable
+        self.body = body
+
+
+def _normalize_model(model):
+    model = (model or "").strip()
+    return LEGACY_LLM_MODELS.get(model, model)
+
+
 def _llm_creds():
     return (
-        database.get_setting("llm_base_url", "") or config.LLM_BASE_URL,
-        database.get_setting("llm_api_key", "") or config.LLM_API_KEY,
-        database.get_setting("llm_model", "") or config.LLM_MODEL,
+        (database.get_setting("llm_base_url", "") or config.LLM_BASE_URL).strip(),
+        (database.get_setting("llm_api_key", "") or config.LLM_API_KEY).strip(),
+        _normalize_model(database.get_setting("llm_model", "") or config.LLM_MODEL),
     )
 
 
+def _record_llm_error(stage, exc):
+    global _last_llm_error
+    _last_llm_error = {
+        "at": time.time(),
+        "stage": stage,
+        "error": str(exc)[:500],
+        "status": getattr(exc, "status", None),
+        "code": getattr(exc, "code", None),
+    }
+
+
+def get_last_llm_error():
+    return dict(_last_llm_error) if _last_llm_error else None
+
+
+def _parse_error_response(r):
+    status = getattr(r, "status_code", None)
+    code = None
+    message = ""
+    try:
+        data = r.json()
+        err = data.get("error") if isinstance(data, dict) else None
+        if isinstance(err, dict):
+            code = err.get("code")
+            message = str(err.get("message") or "")
+        elif isinstance(data, dict):
+            message = str(data.get("message") or data.get("detail") or "")
+    except Exception:
+        message = getattr(r, "text", "") or ""
+    message = message.strip()[:500]
+    if not message:
+        message = f"HTTP {status}"
+    return status, code, message
+
+
+def _is_retryable_status(status):
+    return status in {408, 409, 429} or (isinstance(status, int) and status >= 500)
+
+
 def _post_chat(url, headers, payload, retries=2):
-    """聊天接口请求：超时/网络/5xx 退避重试，降低免费接口波动导致的回退率。"""
+    """聊天接口请求：仅对网络错误、超时、408/409/429/5xx 退避重试；401/400/404 等不重复打接口。"""
     last = None
-    for attempt in range(retries):
+    for attempt in range(max(1, retries)):
         try:
             r = requests.post(url, headers=headers, json=payload, timeout=config.LLM_TIMEOUT)
-            r.raise_for_status()
+            if r.status_code >= 400:
+                status, code, message = _parse_error_response(r)
+                raise LLMCallError(
+                    f"HTTP {status} {code or ''} {message}".strip(),
+                    status=status,
+                    code=code,
+                    retryable=_is_retryable_status(status),
+                    body=message,
+                )
             return r
-        except Exception as e:
+        except LLMCallError as e:
             last = e
-            if attempt < retries - 1:
-                time.sleep(1.5)
+            if not e.retryable or attempt == retries - 1:
+                raise
+        except requests.RequestException as e:
+            last = e
+            if attempt == retries - 1:
+                raise
+        time.sleep(1.5 * (attempt + 1))
     raise last
+
+
+def _chat_payload(model, messages, temperature, json_mode, max_tokens=None):
+    payload = {
+        "model": model,
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max_tokens or config.LLM_MAX_TOKENS,
+    }
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
+    return payload
+
+
+def _is_json_mode_unsupported(exc):
+    if not isinstance(exc, LLMCallError) or exc.status != 400:
+        return False
+    text = (exc.body or str(exc)).lower()
+    return any(token in text for token in (
+        "response_format", "json_object", "json mode", "json 模式", "结构化输出"
+    ))
+
+
+def test_llm_connection(base_url=None, api_key=None, model=None, timeout=None):
+    """供后台“测试连接”使用：不抛异常，不回显密钥；先测 JSON 模式，参数不支持时降级普通文本。"""
+    base = (base_url or database.get_setting("llm_base_url", "") or config.LLM_BASE_URL).strip().rstrip("/")
+    key = (api_key or database.get_setting("llm_api_key", "") or config.LLM_API_KEY).strip()
+    model = _normalize_model(model or database.get_setting("llm_model", "") or config.LLM_MODEL)
+    if not base or not key:
+        return {
+            "ok": False,
+            "code": "missing_config",
+            "message": "未配置接口地址或 API Key",
+            "model": model,
+        }
+
+    url = f"{base}/chat/completions"
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    messages = [
+        {"role": "system", "content": "你是连通性测试助手，只输出 JSON。"},
+        {"role": "user", "content": '请返回 {"ok":true,"message":"pong"}，不要输出其他内容。'},
+    ]
+    started = time.time()
+    last_error = None
+    used_json_mode = False
+
+    for json_mode in (True, False):
+        used_json_mode = json_mode
+        payload = _chat_payload(model, messages, 0, json_mode, max_tokens=256)
+        try:
+            r = _post_chat(url, headers, payload, retries=1)
+            elapsed_ms = round((time.time() - started) * 1000)
+            data = r.json()
+            content = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
+            return {
+                "ok": True,
+                "status": r.status_code,
+                "model": data.get("model") or model,
+                "reply": str(content or "")[:300],
+                "elapsed_ms": elapsed_ms,
+                "json_mode": json_mode,
+                "usage": data.get("usage") or {},
+            }
+        except Exception as e:
+            last_error = e
+            if json_mode and _is_json_mode_unsupported(e):
+                continue
+            break
+
+    elapsed_ms = round((time.time() - started) * 1000)
+    status = getattr(last_error, "status", None)
+    code = getattr(last_error, "code", None)
+    message = str(last_error)[:500] if last_error else "未知错误"
+    _record_llm_error("connection_test", last_error)
+    return {
+        "ok": False,
+        "status": status,
+        "code": code,
+        "message": message,
+        "model": model,
+        "elapsed_ms": elapsed_ms,
+        "json_mode": used_json_mode,
+        "retryable": getattr(last_error, "retryable", False),
+    }
 
 
 def llm_chat_json(system, user, temperature=0.2):
@@ -468,30 +625,26 @@ def llm_chat_json(system, user, temperature=0.2):
         return None
     url = f"{base.rstrip('/')}/chat/completions"
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-    base_payload = {
-        "model": model,
-        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-        "temperature": temperature,
-    }
+    messages = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+    ]
     for use_json in (True, False):
-        payload = dict(base_payload)
-        if use_json:
-            payload["response_format"] = {"type": "json_object"}
+        payload = _chat_payload(model, messages, temperature, use_json)
         try:
             r = _post_chat(url, headers, payload)
-            r.raise_for_status()
             data = r.json()["choices"][0]["message"]["content"]
             return json.loads(data)
         except Exception as e:
-            if not use_json:
-                print(f"[LLM] 问答调用失败，回退规则：{e!r}")
-                return None
+            if use_json and (_is_json_mode_unsupported(e) or isinstance(e, (json.JSONDecodeError, KeyError))):
+                continue
+            _record_llm_error("chat_json", e)
+            print(f"[LLM] 问答调用失败，回退规则：{e!r}")
+            return None
 
 
 def _llm_analyze(title, doc_no, publish_date, content):
-    base = database.get_setting("llm_base_url", "") or config.LLM_BASE_URL
-    key = database.get_setting("llm_api_key", "") or config.LLM_API_KEY
-    model = database.get_setting("llm_model", "") or config.LLM_MODEL
+    base, key, model = _llm_creds()
     if not base or not key:
         return None
     org = database.get_setting("site_org", config.SITE_CONTEXT.get("org", "乡镇卫生院"))
@@ -516,21 +669,17 @@ def _llm_analyze(title, doc_no, publish_date, content):
         f"标题：{title}\n文号：{doc_no or '无'}\n发布日期：{publish_date or '无'}\n"
         f"正文：{_prep_content(content)}\n请按上述要求输出 JSON。"
     )
-    base_payload = {
-        "model": model,
-        "messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user}],
-        "temperature": 0.2,
-    }
+    messages = [
+        {"role": "system", "content": sys_prompt},
+        {"role": "user", "content": user},
+    ]
     url = f"{base.rstrip('/')}/chat/completions"
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
     # 先按 JSON 模式请求；若该型号不支持 response_format，去掉该参数降级重试一次，仍失败再回退规则。
     for use_json_mode in (True, False):
-        payload = dict(base_payload)
-        if use_json_mode:
-            payload["response_format"] = {"type": "json_object"}
+        payload = _chat_payload(model, messages, 0.2, use_json_mode)
         try:
             r = _post_chat(url, headers, payload)
-            r.raise_for_status()
             data = r.json()["choices"][0]["message"]["content"]
             parsed = json.loads(data)
             parsed["ai_type"] = "llm"
@@ -566,9 +715,14 @@ def _llm_analyze(title, doc_no, publish_date, content):
             parsed = _sanitize_llm(parsed, content)
             return parsed
         except Exception as e:
-            if not use_json_mode:
-                print(f"[LLM] 调用失败，回退规则解读：{e!r}")
-                return None
+            if use_json_mode and (
+                _is_json_mode_unsupported(e)
+                or isinstance(e, (json.JSONDecodeError, KeyError))
+            ):
+                continue
+            _record_llm_error("policy_analysis", e)
+            print(f"[LLM] 调用失败，回退规则解读：{e!r}")
+            return None
 
 
 def analyze(title, doc_no, publish_date, content, level=None):

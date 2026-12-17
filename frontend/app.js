@@ -1,3 +1,11 @@
+/* ============================================================
+   版权所有 © 2026 医保政策捕获与 AI 解读平台 · 项目研发者（王斌）
+   仓库：https://github.com/Bing-ing-ic/yibao-policy-tracker
+   许可：CC BY-NC 4.0（署名—非商业性使用 4.0 国际）
+   禁止商用：未经书面许可，不得用于付费产品、商业咨询、广告引流、转售代码或数据；
+   转载须保留本署名、项目名称与原始来源链接，不得移除页面页脚署名声明。
+   政策原文与曝光案例版权归对应发布机关所有。
+   ============================================================ */
 /* 前台暂停开放闸门：到关闭时点后不再加载政策数据、不绑定后台事件（抓取流水线不受影响） */
 const SITE_CLOSED = window.__SITE_CLOSED__ === true || document.documentElement.dataset.siteClosed === "1";
 
@@ -1966,11 +1974,53 @@ async function openSettings() {
     $("#setWeeklyHour").value = s.weekly_hour != null ? s.weekly_hour : "8";
     $("#setLlmEnabled").value = s.llm_enabled || "0";
     $("#setLlmBase").value = s.llm_base_url || "";
-    $("#setLlmModel").value = s.llm_model || "";
+    $("#setLlmModel").value = s.llm_model || s.llm_model_default || "";
     $("#setLlmKey").value = "";
+    $("#setLlmKey").placeholder = s.llm_api_key_set
+      ? "已保存密钥；留空表示不修改"
+      : "请输入智谱 API Key";
+    const llmResult = $("#llmTestResult");
+    llmResult.className = "field-tip";
+    if (s.llm_last_error && s.llm_last_error.error) {
+      llmResult.textContent = `最近一次调用失败：${s.llm_last_error.error}`;
+      llmResult.classList.add("error");
+    } else {
+      llmResult.textContent = "可先测试当前填写内容；Key 留空时使用已保存密钥。";
+    }
     $("#setOldPwd").value = ""; $("#setNewPwd").value = "";
     $("#settingsError").hidden = true;
   } catch (e) { toast("设置加载失败：" + e.message); }
+}
+
+async function testLlmConnection() {
+  const btn = $("#btnTestLlm");
+  const out = $("#llmTestResult");
+  const key = $("#setLlmKey").value.trim();
+  const body = {
+    llm_base_url: $("#setLlmBase").value.trim(),
+    llm_model: $("#setLlmModel").value.trim(),
+  };
+  if (key) body.llm_api_key = key;
+
+  btn.disabled = true;
+  out.className = "field-tip";
+  out.textContent = "正在请求智谱接口，请稍候…";
+  try {
+    const r = await apiFetch("/api/llm/test", { method: "POST", body: JSON.stringify(body) });
+    if (r.ok) {
+      out.className = "field-tip ok";
+      out.textContent = `连接成功：模型 ${r.model || ""}，耗时 ${r.elapsed_ms ?? "-"}ms${r.json_mode ? "（JSON 模式）" : "（普通文本模式）"}。`;
+    } else {
+      out.className = "field-tip error";
+      const code = r.code ? `[${r.code}] ` : "";
+      out.textContent = `连接失败：${code}${r.message || "未知错误"}`;
+    }
+  } catch (e) {
+    out.className = "field-tip error";
+    out.textContent = "连接失败：" + (e.message || "未知错误");
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 async function saveSettings() {
@@ -2022,6 +2072,7 @@ function bindAdminEvents() {
   $("#btnLogs").addEventListener("click", openLogs);
   $("#btnSettings").addEventListener("click", openSettings);
   $("#btnSaveSettings").addEventListener("click", saveSettings);
+  $("#btnTestLlm").addEventListener("click", testLlmConnection);
   $$("[data-close]").forEach((b) => b.addEventListener("click", () => closeModal(b.dataset.close)));
   ["loginMask", "settingsMask", "logsMask"].forEach((id) => {
     $(`#${id}`).addEventListener("click", () => closeModal(id.replace("Mask", "Modal")));

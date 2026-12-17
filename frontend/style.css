@@ -478,6 +478,11 @@ select:focus,input:focus{border-color:var(--teal2);box-shadow:0 0 0 3px var(--ac
 .modal-foot{padding:16px 24px;border-top:1px solid var(--line);display:flex;justify-content:flex-end}
 .field-tip{font-size:11.5px;color:var(--ink3);flex:0 0 auto}
 .form-error{font-size:12.5px;color:var(--rose);font-weight:600}
+.llm-test-row{align-items:flex-start}
+.llm-test-row .btn{flex:0 0 auto}
+#llmTestResult{flex:1;line-height:1.55}
+#llmTestResult.ok{color:#047857}
+#llmTestResult.error{color:var(--rose)}
 .auth-panel{display:flex;flex-direction:column;align-items:center;gap:14px;padding:18px 8px}
 .auth-icon{font-size:34px;line-height:1}
 .auth-desc{font-size:13px;color:var(--ink2);text-align:center;max-width:340px}

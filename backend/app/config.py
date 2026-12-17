@@ -232,18 +232,21 @@ EXPOSURE_SOURCES = [
 # daily / weekly；可在前端“抓取设置”里修改并写入 settings 表
 DEFAULT_SCHEDULE = "daily"          # daily | weekly
 DAILY_HOUR = 6                      # 每日 06:00 抓取
-WEEKLY_WEEKDAY = 1                  # 每周一（0=周一 ... 6=周日）
+WEEKLY_WEEKDAY = 1                  # 每周一（设置存 1=周一 … 7=周日；调度器内部归一到 0=周一 … 6=周日）
 WEEKLY_HOUR = 6
 
 # ---------------------------------------------------------------- 大模型（OpenAI 兼容）
-# 默认对接智谱 GLM-4-Flash（永久免费，国内直连）；留空 API Key 则使用本地规则解读，配置后自动切换，失败自动回退规则。
-# 智谱注册：https://open.bigmodel.cn （手机号即开，控制台获取 API Key）；模型填 glm-4-flash。
+# 默认对接智谱 GLM-4.7-Flash（免费模型，200K 上下文，支持 JSON 结构化输出）；留空 API Key 则使用本地规则解读，配置后自动切换，失败自动回退规则。
+# 智谱注册：https://open.bigmodel.cn （手机号即开，控制台获取 API Key）；模型填 glm-4.7-flash。
+# 旧版 glm-4-flash 会在读取配置时自动归一到 glm-4.7-flash；如账号仍需指定旧模型，可在设置页或环境变量中显式填写带日期的模型 ID。
 # 备选：豆包方舟 https://ark.cn-beijing.volces.com/api/v3 （模型填接入点 ID ep-xxxxxx）。
 LLM_ENABLED = os.environ.get("LLM_ENABLED", "0") == "1"
 LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "https://open.bigmodel.cn/api/paas/v4")
 LLM_API_KEY = os.environ.get("LLM_API_KEY", "")
-LLM_MODEL = os.environ.get("LLM_MODEL", "glm-4-flash")
-LLM_TIMEOUT = int(os.environ.get("LLM_TIMEOUT", "30"))
+LLM_MODEL = os.environ.get("LLM_MODEL", "glm-4.7-flash")
+LLM_TIMEOUT = int(os.environ.get("LLM_TIMEOUT", "45"))
+# 政策解读 JSON 较长，默认给足输出 token；可按账号限额通过环境变量调整。
+LLM_MAX_TOKENS = int(os.environ.get("LLM_MAX_TOKENS", "8192"))
 # 每轮抓取路径最多成功解读为大模型结论的条数（0=不限）；失败回退规则，不占用该名额。
 LLM_MAX_PER_RUN = int(os.environ.get("LLM_MAX_PER_RUN", "0"))
 # 每轮最多发起的大模型尝试次数（含失败，0=不限）；作为总时长兜底，避免大量超时拖垮 runner。

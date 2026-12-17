@@ -583,6 +583,8 @@ def get_settings():
     data.setdefault("new_days", "3")
     data.setdefault("min_policy_date", config.MIN_POLICY_DATE)
     data.setdefault("list_pages", str(config.LIST_PAGES))
+    data["llm_model_default"] = config.LLM_MODEL
+    data["llm_last_error"] = analyzer.get_last_llm_error()
     data["must_change_password"] = database.get_setting("must_change_password", "0") == "1"
     return data
 
@@ -597,6 +599,17 @@ def save_settings(payload: dict):
         database.set_setting(k, v)
     scheduler.reload_scheduler()
     return {"status": "ok", "next_run": scheduler.next_run_time()}
+
+
+@app.post("/api/llm/test", dependencies=[Depends(require_admin)])
+def test_llm_connection(payload: dict | None = None):
+    """测试当前表单或已保存的大模型配置；不回显 API Key。"""
+    payload = payload or {}
+    return analyzer.test_llm_connection(
+        base_url=payload.get("llm_base_url") or payload.get("base_url"),
+        api_key=payload.get("llm_api_key") or payload.get("api_key"),
+        model=payload.get("llm_model") or payload.get("model"),
+    )
 
 
 # ------------------------------------------------------------ 管理鉴权

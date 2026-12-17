@@ -11,7 +11,10 @@ venv/
 backend/data/*.db
 backend/data/*.db-wal
 backend/data/*.db-shm
+backend/data/*.db.bak*
+backend/data/*.bak
 backend/data/*.log
+backend/data/*.json
 
 # ---- 系统 / 编辑器 ----
 .DS_Store
@@ -39,3 +42,4 @@ frontend/data/
 # 本地启动草稿与源码防盗用清单（本地保留，不纳入仓库）
 启动本地平台.bat
 源码拆分与防盗用清单.md
+规则引擎后置迁移评估方案.md

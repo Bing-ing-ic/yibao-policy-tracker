@@ -9,10 +9,22 @@ _scheduler: BackgroundScheduler | None = None
 JOB_ID = "policy_crawl"
 
 
+def _norm_weekday(raw):
+    """设置/前端存的是 1=周一 … 7=周日；APScheduler day_of_week 为 0=周一 … 6=周日。
+    这里统一归一到调度器语义；兼容旧库可能已存入的 0（按调度器语义保留），非法值回退周一。"""
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        n = 1
+    if 1 <= n <= 7:
+        n -= 1
+    return max(0, min(6, n))
+
+
 def _trigger():
     schedule = database.get_setting("schedule", "daily")
     if schedule == "weekly":
-        weekday = int(database.get_setting("weekly_weekday", "1"))
+        weekday = _norm_weekday(database.get_setting("weekly_weekday", "1"))
         hour = int(database.get_setting("weekly_hour", "6"))
         return CronTrigger(day_of_week=weekday, hour=hour, minute=0)
     hour = int(database.get_setting("daily_hour", "6"))
