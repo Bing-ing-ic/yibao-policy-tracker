@@ -247,6 +247,8 @@ LLM_MODEL = os.environ.get("LLM_MODEL", "glm-4.7-flash")
 LLM_TIMEOUT = int(os.environ.get("LLM_TIMEOUT", "45"))
 # 政策解读 JSON 较长，默认给足输出 token；可按账号限额通过环境变量调整。
 LLM_MAX_TOKENS = int(os.environ.get("LLM_MAX_TOKENS", "8192"))
+# 主模型限流/无权限/不存在时，按顺序尝试的备用模型；留空则不自动切换。
+LLM_FALLBACK_MODELS = os.environ.get("LLM_FALLBACK_MODELS", "glm-4.5-flash,glm-4-flash")
 # 每轮抓取路径最多成功解读为大模型结论的条数（0=不限）；失败回退规则，不占用该名额。
 LLM_MAX_PER_RUN = int(os.environ.get("LLM_MAX_PER_RUN", "0"))
 # 每轮最多发起的大模型尝试次数（含失败，0=不限）；作为总时长兜底，避免大量超时拖垮 runner。

@@ -331,11 +331,16 @@ def _dedup(seq):
 
 
 def _dict_to_text(e):
-    """把模型偶发返回的对象元素转成干净中文文本，避免出现 Python repr。"""
+    """把模型偶发返回的对象/数组元素转成干净中文文本，避免出现 Python repr。"""
     if e is None:
         return ""
     if isinstance(e, str):
         return e.strip()
+    if isinstance(e, (list, tuple)):
+        return "；".join(
+            text for item in e
+            if (text := _dict_to_text(item))
+        )
     if not isinstance(e, dict):
         return str(e).strip()
     single = next((e[k] for k in ("text", "内容", "value", "what", "事项", "动作", "风险", "标准", "说明", "摘要") if e.get(k)), None)
@@ -459,6 +464,18 @@ def _normalize_model(model):
     return LEGACY_LLM_MODELS.get(model, model)
 
 
+def _model_candidates(model):
+    """主模型优先；备用模型保留原始 ID，避免旧别名归一后把备用模型也映射成同一型号。"""
+    primary = _normalize_model(model)
+    candidates = [primary] if primary else []
+    raw = getattr(config, "LLM_FALLBACK_MODELS", "") or ""
+    for item in raw.split(","):
+        candidate = item.strip()
+        if candidate and candidate not in candidates:
+            candidates.append(candidate)
+    return candidates
+
+
 def _llm_creds():
     return (
         (database.get_setting("llm_base_url", "") or config.LLM_BASE_URL).strip(),
@@ -506,12 +523,15 @@ def _is_retryable_status(status):
     return status in {408, 409, 429} or (isinstance(status, int) and status >= 500)
 
 
-def _post_chat(url, headers, payload, retries=2):
+def _post_chat(url, headers, payload, retries=2, timeout=None):
     """聊天接口请求：仅对网络错误、超时、408/409/429/5xx 退避重试；401/400/404 等不重复打接口。"""
     last = None
     for attempt in range(max(1, retries)):
         try:
-            r = requests.post(url, headers=headers, json=payload, timeout=config.LLM_TIMEOUT)
+            r = requests.post(
+                url, headers=headers, json=payload,
+                timeout=timeout or config.LLM_TIMEOUT,
+            )
             if r.status_code >= 400:
                 status, code, message = _parse_error_response(r)
                 raise LLMCallError(
@@ -555,17 +575,37 @@ def _is_json_mode_unsupported(exc):
     ))
 
 
+def _should_try_next_model(exc):
+    """限流、超时、服务端错误、模型不存在/无权限时切换备用模型；401 等密钥错误不切换。"""
+    if isinstance(exc, requests.RequestException):
+        return True
+    if not isinstance(exc, LLMCallError):
+        return False
+    if exc.status in {408, 409, 429} or (isinstance(exc.status, int) and exc.status >= 500):
+        return True
+    if exc.status in {403, 404}:
+        return True
+    if exc.status == 400:
+        text = (exc.body or str(exc)).lower()
+        return any(token in text for token in (
+            "model", "模型", "not found", "不存在", "无权", "无权限",
+            "访问量过大", "rate limit", "too many requests",
+        ))
+    return False
+
+
 def test_llm_connection(base_url=None, api_key=None, model=None, timeout=None):
     """供后台“测试连接”使用：不抛异常，不回显密钥；先测 JSON 模式，参数不支持时降级普通文本。"""
     base = (base_url or database.get_setting("llm_base_url", "") or config.LLM_BASE_URL).strip().rstrip("/")
     key = (api_key or database.get_setting("llm_api_key", "") or config.LLM_API_KEY).strip()
-    model = _normalize_model(model or database.get_setting("llm_model", "") or config.LLM_MODEL)
+    requested_model = _normalize_model(model or database.get_setting("llm_model", "") or config.LLM_MODEL)
+    candidates = _model_candidates(requested_model)
     if not base or not key:
         return {
             "ok": False,
             "code": "missing_config",
             "message": "未配置接口地址或 API Key",
-            "model": model,
+            "model": requested_model,
         }
 
     url = f"{base}/chat/completions"
@@ -577,28 +617,39 @@ def test_llm_connection(base_url=None, api_key=None, model=None, timeout=None):
     started = time.time()
     last_error = None
     used_json_mode = False
+    used_model = requested_model
 
-    for json_mode in (True, False):
-        used_json_mode = json_mode
-        payload = _chat_payload(model, messages, 0, json_mode, max_tokens=256)
-        try:
-            r = _post_chat(url, headers, payload, retries=1)
-            elapsed_ms = round((time.time() - started) * 1000)
-            data = r.json()
-            content = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
-            return {
-                "ok": True,
-                "status": r.status_code,
-                "model": data.get("model") or model,
-                "reply": str(content or "")[:300],
-                "elapsed_ms": elapsed_ms,
-                "json_mode": json_mode,
-                "usage": data.get("usage") or {},
-            }
-        except Exception as e:
-            last_error = e
-            if json_mode and _is_json_mode_unsupported(e):
-                continue
+    for candidate in candidates:
+        used_model = candidate
+        try_next_model = False
+        for json_mode in (True, False):
+            used_json_mode = json_mode
+            payload = _chat_payload(candidate, messages, 0, json_mode, max_tokens=256)
+            try:
+                r = _post_chat(url, headers, payload, retries=1, timeout=timeout)
+                elapsed_ms = round((time.time() - started) * 1000)
+                data = r.json()
+                content = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
+                return {
+                    "ok": True,
+                    "status": r.status_code,
+                    "model": data.get("model") or candidate,
+                    "requested_model": requested_model,
+                    "fallback_used": candidate != requested_model,
+                    "reply": str(content or "")[:300],
+                    "elapsed_ms": elapsed_ms,
+                    "json_mode": json_mode,
+                    "usage": data.get("usage") or {},
+                }
+            except Exception as e:
+                last_error = e
+                if json_mode and _is_json_mode_unsupported(e):
+                    continue
+                if _should_try_next_model(e):
+                    try_next_model = True
+                    break
+                break
+        if not try_next_model:
             break
 
     elapsed_ms = round((time.time() - started) * 1000)
@@ -611,36 +662,58 @@ def test_llm_connection(base_url=None, api_key=None, model=None, timeout=None):
         "status": status,
         "code": code,
         "message": message,
-        "model": model,
+        "model": used_model,
+        "requested_model": requested_model,
+        "fallback_used": used_model != requested_model,
         "elapsed_ms": elapsed_ms,
         "json_mode": used_json_mode,
         "retryable": getattr(last_error, "retryable", False),
     }
 
 
-def llm_chat_json(system, user, temperature=0.2):
-    """通用 OpenAI 兼容 JSON 调用（供政策问答等复用）；失败返回 None，由调用方回退。"""
-    base, key, model = _llm_creds()
+def _chat_json_with_fallback(messages, temperature=0.2, max_tokens=None, stage="chat_json"):
+    """按主模型、备用模型和 JSON 模式依次尝试；成功返回 (dict, model)，失败返回 (None, None)。"""
+    base, key, primary_model = _llm_creds()
     if not base or not key:
-        return None
+        return None, None
     url = f"{base.rstrip('/')}/chat/completions"
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    last_error = None
+
+    for candidate in _model_candidates(primary_model):
+        for use_json in (True, False):
+            payload = _chat_payload(candidate, messages, temperature, use_json, max_tokens=max_tokens)
+            try:
+                r = _post_chat(url, headers, payload)
+                data = r.json()["choices"][0]["message"]["content"]
+                return json.loads(data), candidate
+            except Exception as e:
+                last_error = e
+                if use_json and (
+                    _is_json_mode_unsupported(e)
+                    or isinstance(e, (json.JSONDecodeError, KeyError))
+                ):
+                    continue
+                if _should_try_next_model(e):
+                    print(f"[LLM] 模型 {candidate} 暂不可用，尝试备用模型：{e!r}")
+                    break
+                _record_llm_error(stage, e)
+                print(f"[LLM] 调用失败，回退规则：{e!r}")
+                return None, candidate
+
+    _record_llm_error(stage, last_error)
+    print(f"[LLM] 所有模型均调用失败，回退规则：{last_error!r}")
+    return None, None
+
+
+def llm_chat_json(system, user, temperature=0.2):
+    """通用 OpenAI 兼容 JSON 调用（供政策问答等复用）；失败返回 None，由调用方回退。"""
     messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": user},
     ]
-    for use_json in (True, False):
-        payload = _chat_payload(model, messages, temperature, use_json)
-        try:
-            r = _post_chat(url, headers, payload)
-            data = r.json()["choices"][0]["message"]["content"]
-            return json.loads(data)
-        except Exception as e:
-            if use_json and (_is_json_mode_unsupported(e) or isinstance(e, (json.JSONDecodeError, KeyError))):
-                continue
-            _record_llm_error("chat_json", e)
-            print(f"[LLM] 问答调用失败，回退规则：{e!r}")
-            return None
+    data, _model = _chat_json_with_fallback(messages, temperature=temperature, stage="chat_json")
+    return data
 
 
 def _llm_analyze(title, doc_no, publish_date, content):
@@ -673,56 +746,50 @@ def _llm_analyze(title, doc_no, publish_date, content):
         {"role": "system", "content": sys_prompt},
         {"role": "user", "content": user},
     ]
-    url = f"{base.rstrip('/')}/chat/completions"
-    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-    # 先按 JSON 模式请求；若该型号不支持 response_format，去掉该参数降级重试一次，仍失败再回退规则。
-    for use_json_mode in (True, False):
-        payload = _chat_payload(model, messages, 0.2, use_json_mode)
+    # 主模型限流/无权限时自动切换备用模型；JSON 模式不支持时由公共调用链降级普通文本。
+    parsed, used_model = _chat_json_with_fallback(
+        messages, temperature=0.2, stage="policy_analysis"
+    )
+    if parsed is None:
+        return None
+    try:
+        parsed["ai_type"] = "llm"
+        parsed["llm_model"] = used_model
+        # 模型字段 summary 对齐到前端/规则使用的 ai_summary（兼容 {text:...} 对象）
+        parsed["ai_summary"] = _dict_to_text(parsed.get("ai_summary") or parsed.get("summary") or "")
+        for f in ("topic_tags", "applicable_to", "key_points", "keywords", "actions", "risks", "standards"):
+            if not isinstance(parsed.get(f), list):
+                parsed[f] = []
+            else:
+                parsed[f] = [t for t in (_dict_to_text(e) for e in parsed[f]) if t]
+        # 核心要素：归一为 [{label,value}]
+        elems = parsed.get("core_elements")
+        if not isinstance(elems, list):
+            elems = []
+        norm_elems = []
+        for e in elems:
+            if isinstance(e, dict):
+                label = str(e.get("label") or e.get("名称") or "").strip()
+                value = str(e.get("value") or e.get("内容") or "").strip()
+                if label and value:
+                    norm_elems.append({"label": label, "value": value})
+            elif isinstance(e, str) and e.strip():
+                norm_elems.append({"label": "要素", "value": e.strip()})
+        parsed["core_elements"] = norm_elems
+        parsed["policy_type"] = str(parsed.get("policy_type") or "规范性文件").strip() or "规范性文件"
+        parsed["validity"] = str(parsed.get("validity") or "现行有效").strip() or "现行有效"
         try:
-            r = _post_chat(url, headers, payload)
-            data = r.json()["choices"][0]["message"]["content"]
-            parsed = json.loads(data)
-            parsed["ai_type"] = "llm"
-            # 模型字段 summary 对齐到前端/规则使用的 ai_summary（兼容 {text:...} 对象）
-            parsed["ai_summary"] = _dict_to_text(parsed.get("ai_summary") or parsed.get("summary") or "")
-            for f in ("topic_tags", "applicable_to", "key_points", "keywords", "actions", "risks", "standards"):
-                if not isinstance(parsed.get(f), list):
-                    parsed[f] = []
-                else:
-                    parsed[f] = [t for t in (_dict_to_text(e) for e in parsed[f]) if t]
-            # 核心要素：归一为 [{label,value}]
-            elems = parsed.get("core_elements")
-            if not isinstance(elems, list):
-                elems = []
-            norm_elems = []
-            for e in elems:
-                if isinstance(e, dict):
-                    label = str(e.get("label") or e.get("名称") or "").strip()
-                    value = str(e.get("value") or e.get("内容") or "").strip()
-                    if label and value:
-                        norm_elems.append({"label": label, "value": value})
-                elif isinstance(e, str) and e.strip():
-                    norm_elems.append({"label": "要素", "value": e.strip()})
-            parsed["core_elements"] = norm_elems
-            parsed["policy_type"] = str(parsed.get("policy_type") or "规范性文件").strip() or "规范性文件"
-            parsed["validity"] = str(parsed.get("validity") or "现行有效").strip() or "现行有效"
-            try:
-                parsed["relevance"] = max(0, min(100, int(float(parsed.get("relevance", 50)))))
-            except (TypeError, ValueError):
-                parsed["relevance"] = 50
-            parsed.setdefault("relevance_note", "")
-            parsed.setdefault("effective_date", None)
-            parsed = _sanitize_llm(parsed, content)
-            return parsed
-        except Exception as e:
-            if use_json_mode and (
-                _is_json_mode_unsupported(e)
-                or isinstance(e, (json.JSONDecodeError, KeyError))
-            ):
-                continue
-            _record_llm_error("policy_analysis", e)
-            print(f"[LLM] 调用失败，回退规则解读：{e!r}")
-            return None
+            parsed["relevance"] = max(0, min(100, int(float(parsed.get("relevance", 50)))))
+        except (TypeError, ValueError):
+            parsed["relevance"] = 50
+        parsed.setdefault("relevance_note", "")
+        parsed.setdefault("effective_date", None)
+        parsed = _sanitize_llm(parsed, content)
+        return parsed
+    except Exception as e:
+        _record_llm_error("policy_normalize", e)
+        print(f"[LLM] 解读结果清洗失败，回退规则解读：{e!r}")
+        return None
 
 
 def analyze(title, doc_no, publish_date, content, level=None):

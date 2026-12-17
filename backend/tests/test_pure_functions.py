@@ -139,6 +139,12 @@ class TestLLMHelpers(unittest.TestCase):
         self.assertEqual(payload["response_format"], {"type": "json_object"})
         self.assertGreaterEqual(payload["max_tokens"], 1024)
 
+    def test_list_summary_is_joined_into_text(self):
+        self.assertEqual(
+            analyzer._dict_to_text(["第一句", "第二句"]),
+            "第一句；第二句",
+        )
+
     def test_auth_error_is_not_json_mode_unsupported(self):
         err = analyzer.LLMCallError(
             "HTTP 401 1000 身份验证失败", status=401, code="1000",
@@ -155,6 +161,30 @@ class TestLLMHelpers(unittest.TestCase):
         self.assertTrue(analyzer._is_json_mode_unsupported(err))
         self.assertTrue(analyzer._is_retryable_status(429))
         self.assertTrue(analyzer._is_retryable_status(503))
+
+    def test_fallback_candidates_keep_legacy_model_id(self):
+        candidates = analyzer._model_candidates("glm-4.7-flash")
+        self.assertEqual(candidates[0], "glm-4.7-flash")
+        self.assertIn("glm-4.5-flash", candidates)
+        # 备用模型必须保留真实 ID，不能被旧别名归一逻辑再次映射成主模型。
+        self.assertIn("glm-4-flash", candidates)
+
+    def test_rate_limit_and_model_access_trigger_fallback(self):
+        rate_limited = analyzer.LLMCallError(
+            "HTTP 429 1305 该模型当前访问量过大", status=429, code="1305",
+            retryable=True, body="该模型当前访问量过大",
+        )
+        no_access = analyzer.LLMCallError(
+            "HTTP 403 1220 您无权访问glm-4.6-flash", status=403, code="1220",
+            retryable=False, body="您无权访问glm-4.6-flash",
+        )
+        auth_failed = analyzer.LLMCallError(
+            "HTTP 401 1000 身份验证失败", status=401, code="1000",
+            retryable=False, body="身份验证失败",
+        )
+        self.assertTrue(analyzer._should_try_next_model(rate_limited))
+        self.assertTrue(analyzer._should_try_next_model(no_access))
+        self.assertFalse(analyzer._should_try_next_model(auth_failed))
 
 
 if __name__ == "__main__":
