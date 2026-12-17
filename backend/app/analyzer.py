@@ -14,6 +14,8 @@ _llm_called = 0
 _llm_attempted = 0
 _llm_called_by_level = {}
 _last_llm_error = None
+# model -> 冷却截止时间；仅在当前进程/单次流水线内生效。
+_model_cooldown_until = {}
 
 # ------------------------------------------------------------ 主题词典
 TOPIC_DICT = [
@@ -499,6 +501,21 @@ def get_last_llm_error():
     return dict(_last_llm_error) if _last_llm_error else None
 
 
+def _model_is_available(model, now=None):
+    now = time.time() if now is None else now
+    return _model_cooldown_until.get(model, 0) <= now
+
+
+def _mark_model_unavailable(model, cooldown=None):
+    seconds = config.LLM_MODEL_COOLDOWN if cooldown is None else cooldown
+    if seconds > 0:
+        _model_cooldown_until[model] = time.time() + seconds
+
+
+def _clear_model_cooldown(model):
+    _model_cooldown_until.pop(model, None)
+
+
 def _parse_error_response(r):
     status = getattr(r, "status_code", None)
     code = None
@@ -679,13 +696,19 @@ def _chat_json_with_fallback(messages, temperature=0.2, max_tokens=None, stage="
     url = f"{base.rstrip('/')}/chat/completions"
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
     last_error = None
+    skipped_cooldown = False
 
     for candidate in _model_candidates(primary_model):
+        if not _model_is_available(candidate):
+            skipped_cooldown = True
+            print(f"[LLM] 模型 {candidate} 处于冷却期，本次直接尝试备用模型")
+            continue
         for use_json in (True, False):
             payload = _chat_payload(candidate, messages, temperature, use_json, max_tokens=max_tokens)
             try:
                 r = _post_chat(url, headers, payload)
                 data = r.json()["choices"][0]["message"]["content"]
+                _clear_model_cooldown(candidate)
                 return json.loads(data), candidate
             except Exception as e:
                 last_error = e
@@ -695,14 +718,18 @@ def _chat_json_with_fallback(messages, temperature=0.2, max_tokens=None, stage="
                 ):
                     continue
                 if _should_try_next_model(e):
+                    _mark_model_unavailable(candidate)
                     print(f"[LLM] 模型 {candidate} 暂不可用，尝试备用模型：{e!r}")
                     break
                 _record_llm_error(stage, e)
                 print(f"[LLM] 调用失败，回退规则：{e!r}")
                 return None, candidate
 
-    _record_llm_error(stage, last_error)
-    print(f"[LLM] 所有模型均调用失败，回退规则：{last_error!r}")
+    if last_error is not None:
+        _record_llm_error(stage, last_error)
+        print(f"[LLM] 所有模型均调用失败，回退规则：{last_error!r}")
+    elif skipped_cooldown:
+        print("[LLM] 所有候选模型均在冷却期，本次回退规则解读")
     return None, None
 
 

@@ -186,6 +186,14 @@ class TestLLMHelpers(unittest.TestCase):
         self.assertTrue(analyzer._should_try_next_model(no_access))
         self.assertFalse(analyzer._should_try_next_model(auth_failed))
 
+    def test_model_cooldown_skips_repeated_overloaded_model(self):
+        analyzer._clear_model_cooldown("glm-4.7-flash")
+        self.assertTrue(analyzer._model_is_available("glm-4.7-flash"))
+        analyzer._mark_model_unavailable("glm-4.7-flash", cooldown=300)
+        self.assertFalse(analyzer._model_is_available("glm-4.7-flash"))
+        analyzer._clear_model_cooldown("glm-4.7-flash")
+        self.assertTrue(analyzer._model_is_available("glm-4.7-flash"))
+
 
 if __name__ == "__main__":
     unittest.main()
