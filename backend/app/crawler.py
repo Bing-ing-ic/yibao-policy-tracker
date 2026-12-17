@@ -61,6 +61,10 @@ def run_crawl(only_level=None):
                             # 仅保留 2024 年至今；日期缺失的暂留，详情日期补全后再由前端排序
                             if item["publish_date"] and item["publish_date"] < _min_date():
                                 continue
+                            # 人事招聘/工会活动/赛事等非医保条目：不计数、不抓详情、不调模型
+                            if analyzer.is_non_policy_title(item["title"]):
+                                print(f"[CRAWL] 跳过非政策条目：{item['title'][:60]}")
+                                continue
                             found += 1
                             progress.bump_count()
                             row = conn.execute("SELECT id, content FROM policies WHERE url=?", (item["url"],)).fetchone()

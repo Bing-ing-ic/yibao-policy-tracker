@@ -100,6 +100,50 @@ const QUICK_TAGS = [
 // 与后端 analyzer.LOW_RELEVANCE 保持一致：非医保事务检索时剔除
 const LOW_RELEVANCE = ["遴选公务员", "面试", "大赛", "获奖名单", "公示名单", "网站升级", "平台升级维护", "小程序登录", "答疑", "筹备公告"];
 
+// 口语/别名 -> 政策术语（与后端 app/qa.py 同口径）
+const ASK_SYNONYMS = [
+  [["交钱", "缴费", "交医保", "参保钱", "医保费", "怎么交"], ["参保缴费", "筹资标准", "个人缴费", "缴费标准"]],
+  [["报销", "报多少", "能报", "报销比例", "起付线", "封顶线", "报销范围"], ["报销比例", "起付标准", "封顶线", "支付比例", "医保待遇"]],
+  [["看病", "住院", "门诊", "买药", "购药"], ["门诊统筹", "住院费用", "医疗费用结算", "定点零售药店"]],
+  [["异地", "外地看病", "跨省", "去外地", "外地住院"], ["异地就医", "直接结算", "就医备案"]],
+  [["生孩子", "生育", "产假", "育儿", "生育险"], ["生育保险", "生育津贴", "产前检查"]],
+  [["养老", "长护", "失能", "护理保险", "照护"], ["长期护理保险", "长护险", "失能人员"]],
+  [["医保卡", "个人账户", "家庭共济", "卡里的钱", "共济"], ["个人账户", "家庭共济", "共济保障"]],
+  [["骗保", "违规", "基金监管", "智能审核", "监管", "欺诈骗保"], ["基金监管", "智能审核", "欺诈骗保", "违规使用医保基金"]],
+  [["定点", "诊所", "医院", "药店", "协议管理", "解约"], ["定点医疗机构", "定点零售药店", "协议管理", "定点管理"]],
+  [["集采", "带量采购", "药品降价", "中选", "耗材集采"], ["集中带量采购", "中选结果", "药品采购", "医用耗材"]],
+  [["慢病", "慢性病", "特殊病", "门特", "慢特病"], ["门诊慢特病", "慢性病", "特殊病种"]],
+  [["转诊", "转院", "上级医院", "转外就医"], ["转诊转院", "异地就医"]],
+  [["居民医保", "职工医保", "参保", "续保"], ["城乡居民基本医疗保险", "职工基本医疗保险", "参保缴费"]],
+];
+// 疑问/功能型 bigram，避免“怎么/如何”制造噪声
+const ASK_STOP = new Set(["怎么", "如何", "什么", "哪些", "可以", "请问", "一下", "我们", "他们", "这个", "那个", "现在", "目前", "需要", "应该", "多少", "哪里", "为什么", "怎么办", "有没有", "是不是", "能不能"]);
+// 人事/活动/赛事等非医保条目（与后端 analyzer.NON_POLICY_TITLE_KEYWORDS 一致）
+const ASK_NON_POLICY = ["公务员遴选", "公开遴选", "遴选公务员", "事业单位招聘", "事业单位公开招聘", "公益性岗位招聘", "公开招聘", "招聘公告", "工会", "团建", "运动会", "趣味运动", "文艺汇演", "联欢", "主题党日", "党建活动", "演讲比赛", "知识竞赛", "征文活动", "摄影比赛", "大赛", "竞赛", "比赛", "赛事"];
+
+function askGrams(text) {
+  const out = new Set();
+  const re = /[一-龥]{2,}/g;
+  let m;
+  while ((m = re.exec(text || ""))) {
+    for (let i = 0; i < m[0].length - 1; i++) {
+      const g = m[0].slice(i, i + 2);
+      if (!ASK_STOP.has(g)) out.add(g);
+    }
+  }
+  return out;
+}
+
+function expandAskTerms(q) {
+  const out = [];
+  for (const [keys, terms] of ASK_SYNONYMS) {
+    if (keys.some((k) => q.includes(k))) {
+      for (const t of terms) if (!out.includes(t)) out.push(t);
+    }
+  }
+  return out;
+}
+
 /* ---------------- 静态数据缓存 ---------------- */
 const DB = { stats: null, facets: null, expStats: null, policies: [], exposures: [], expDocs: [], details: {}, expDetails: {} };
 let _detailsPromise = null;
@@ -287,33 +331,47 @@ async function askQuestion() {
     for (let i = 0; i < seg[0].length - 1; i++) grams.add(seg[0].slice(i, i + 2));
   }
   const words = (q.match(/[A-Za-z0-9]{2,}/g) || []);
+  const extraTerms = expandAskTerms(q);
+  const egrams = askGrams(extraTerms.join(" "));
 
   const scored = [];
   for (const r of DB.policies) {
     const title = r.title || "";
     if (LOW_RELEVANCE.some((k) => title.includes(k))) continue;
+    if (ASK_NON_POLICY.some((k) => title.includes(k))) continue;
     if (!r.title) continue;
     const tags = (r.topic_tags || []).join(" ");
     const summary = r.ai_summary || "";
     const blob = `${title} ${tags} ${summary}`;
-    let score = 0, titleHit = false, tagHit = false;
+    let score = 0, raw = 0, titleHit = false, tagHit = false;
     for (const g of grams) {
-      if (title.includes(g)) { score += 5; titleHit = true; }
-      else if (tags.includes(g)) { score += 4; tagHit = true; }
-      else if (summary.includes(g)) { score += 1; }
+      if (ASK_STOP.has(g)) continue;
+      if (title.includes(g)) { score += 5; raw += 5; titleHit = true; }
+      else if (tags.includes(g)) { score += 4; raw += 4; tagHit = true; }
+      else if (summary.includes(g)) { score += 1; raw += 1; }
     }
     for (const w of words) {
       if (blob.toLowerCase().includes(w.toLowerCase())) {
-        score += 3;
+        score += 3; raw += 3;
         if (title.toLowerCase().includes(w.toLowerCase())) titleHit = true;
       }
     }
-    if (score > 0 && (titleHit || tagHit)) scored.push({ score, r });
+    // 同义词扩展：权重低于原始命中，仅用于口语化提问的召回
+    let extTitle = false, extTag = false;
+    for (const g of egrams) {
+      if (title.includes(g)) { score += 1.5; extTitle = true; }
+      else if (tags.includes(g)) { score += 1; extTag = true; }
+      else if (summary.includes(g)) { score += 0.4; }
+    }
+    if (titleHit || tagHit || extTitle || extTag) scored.push({ score, raw, extTitle, extTag, r });
   }
   scored.sort((a, b) => b.score - a.score || (b.r.relevance || 0) - (a.r.relevance || 0));
 
   let result;
-  if (!scored.length || scored[0].score < 8) {
+  // 原始词强相关(>=8)直接通过；纯口语靠同义词扩展时，标题/标签命中即放行，
+  // 仅摘要弱命中时要求总分>=6，避免噪声。
+  const top = scored[0];
+  if (!scored.length || (top.raw < 8 && top.score < 6 && !top.extTitle && !top.extTag)) {
     result = { question: q, answer: "未检索到与该问题直接相关的医保政策，可换用医保关键词（如：参保缴费、异地就医、集采药品、门诊统筹、定点管理、基金监管、生育保险、个人账户）再试。", points: [], note: "当前无强相关政策。", llm: false, sources: [] };
   } else {
     const topRows = scored.slice(0, 6).map((x) => x.r);
