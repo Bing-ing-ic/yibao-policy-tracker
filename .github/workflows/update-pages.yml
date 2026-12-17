@@ -1,19 +1,18 @@
-name: 定时抓取并更新静态站点
+name: 部署静态站点（飞牛数据推送）
 
-# 定时（UTC 00:15 = 北京时间 08:15，错开整点高负载）抓取官方政策与曝光台，导出静态 JSON 并发布到 GitHub Pages；
-# 也可在仓库 Actions 页面手动触发（workflow_dispatch）。
-# 结构拆为 build / deploy 两个 job：build 负责抓取、导出、回提交并上传站点产物；
-# deploy 待 build 结束、产物元数据完全落定后再消费发布，避免同一 job 内“上传→部署”紧接执行的产物元数据竞态。
+# 数据采集 / AI 解读 / 导出由飞牛 NAS 每日完成，导出的 7 个 JSON 随数据快照 push 到 main。
+# 本工作流不再在 GitHub Runner 上抓取、调用大模型或回提交数据，只负责校验产物并发布到 GitHub Pages。
+# 也可在 Actions 页面手动触发（workflow_dispatch）。
+# 结构拆为 build / deploy 两个 job：build 校验并上传站点产物，deploy 消费产物发布，
+# 避免同一 job 内“上传→部署”紧接执行的产物元数据竞态。
 on:
-  # 推送 main 时重新构建并发布（便于代码/数据快照改动即时上线）
+  # 飞牛推送数据快照或源码更新到 main 时即时部署
   push:
     branches: [main]
-  schedule:
-    - cron: "15 0 * * *"
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
   pages: write
   id-token: write
 
@@ -24,89 +23,10 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # 实测一轮政策+曝光抓取约 56 分钟（652 条详情逐条请求政务站），闸门需覆盖抓取+导出+回提交+上传，留足余量；
-    # 不可压到 45 分钟以内，否则抓取未完成即被 runner 强制终止。
-    timeout-minutes: 70
+    timeout-minutes: 10
     steps:
       - name: 检出代码
         uses: actions/checkout@v7
-
-      - name: 安装 Python 依赖
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: backend/requirements.txt
-      - name: 安装依赖包
-        working-directory: backend
-        run: pip install -r requirements.txt
-
-      - name: 探测大模型连通性（不阻断流程）
-        working-directory: backend
-        env:
-          LLM_ENABLED: "${{ secrets.LLM_ENABLED || (secrets.LLM_API_KEY != '' && '1' || '0') }}"
-          LLM_API_KEY: ${{ secrets.LLM_API_KEY || '' }}
-          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL || '' }}
-          LLM_MODEL: ${{ secrets.LLM_MODEL || 'glm-4.7-flash' }}
-          LLM_FALLBACK_MODELS: ${{ secrets.LLM_FALLBACK_MODELS || 'glm-4.5-flash,glm-4-flash' }}
-        run: |
-          python - <<'PY'
-          import os, time, json, urllib.request, urllib.error
-          base = os.environ.get("LLM_BASE_URL") or "https://open.bigmodel.cn/api/paas/v4"
-          key = os.environ.get("LLM_API_KEY", "")
-          if not key:
-              print("[LLM-PROBE] 未配置 LLM_API_KEY，跳过探测")
-              raise SystemExit(0)
-          models = []
-          for raw in [os.environ.get("LLM_MODEL"), os.environ.get("LLM_FALLBACK_MODELS")]:
-              for item in (raw or "").split(","):
-                  model = item.strip()
-                  if model and model not in models:
-                      models.append(model)
-          for model in models:
-              body = {"model": model, "messages": [{"role": "user", "content": "回复ok"}], "temperature": 0}
-              req = urllib.request.Request(
-                  base.rstrip("/") + "/chat/completions",
-                  data=json.dumps(body).encode("utf-8"),
-                  headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-                  method="POST",
-              )
-              t = time.time()
-              try:
-                  with urllib.request.urlopen(req, timeout=60) as r:
-                      d = json.load(r)
-                  print(f"[LLM-PROBE] 成功 model={model} HTTP {r.status} 耗时 {time.time()-t:.1f}s 回复={d['choices'][0]['message']['content'][:40]}")
-                  break
-              except urllib.error.HTTPError as e:
-                  print(f"[LLM-PROBE] model={model} HTTP {e.code} {e.read().decode('utf-8')[:200]}")
-              except Exception as e:
-                  print(f"[LLM-PROBE] model={model} 网络/超时失败：{type(e).__name__} {e}")
-          else:
-              print("[LLM-PROBE] 所有模型均探测失败；流水线会回退规则解读")
-          PY
-
-      - name: 抓取政策与曝光并导出静态数据
-        working-directory: backend
-        env:
-          # 默认关闭大模型、走规则解读；如需启用，在仓库 Secrets 配置 LLM_API_KEY 等
-          LLM_ENABLED: "${{ secrets.LLM_ENABLED || (secrets.LLM_API_KEY != '' && '1' || '0') }}"
-          LLM_API_KEY: ${{ secrets.LLM_API_KEY || '' }}
-          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL || '' }}
-          LLM_MODEL: ${{ secrets.LLM_MODEL || 'glm-4.7-flash' }}
-          # 分层成功解读配额：市级（玉溪本级+区县）为主，省级次之，国家少量；各层独立名额互不挤占。
-          LLM_QUOTA_BY_LEVEL: "municipal:60,provincial:10,national:10"
-          # 每轮全局成功解读上限兜底；失败回退规则、不占成功名额。
-          LLM_MAX_PER_RUN: "80"
-          # 每轮最多发起的大模型尝试次数（含失败），兜底 runner 总时长与免费额度。
-          LLM_MAX_ATTEMPTS: "120"
-          REQUEST_TIMEOUT_CONNECT: "8"
-          REQUEST_TIMEOUT_READ: "18"
-          REQUEST_RETRIES: "2"
-          REQUEST_DELAY: "0.4"
-          LLM_TIMEOUT: "90"
-          LLM_MAX_TOKENS: "8192"
-          LLM_FALLBACK_MODELS: ${{ secrets.LLM_FALLBACK_MODELS || 'glm-4.5-flash,glm-4-flash' }}
-        run: python run_pipeline.py
 
       - name: 校验静态产物完整
         run: |
@@ -115,17 +35,9 @@ jobs:
           test -f frontend/style.css
           for f in policies.json policy_details.json exposures.json exposure_details.json stats.json facets.json exposure_stats.json; do
             test -f "frontend/data/$f"
-            python -c "import json,sys; json.load(open('frontend/data/$f', encoding='utf-8'))"
+            python -c "import json; json.load(open('frontend/data/$f', encoding='utf-8'))"
           done
-          echo "[artifact] frontend 静态产物与 JSON 校验通过"
-
-      - name: 回提交更新后的静态数据快照
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f frontend/data
-          git diff --cached --quiet || git commit -m "chore(data): 定时更新政策快照"
-          git push || echo "[warn] 快照回提交未成功，不阻断本次 Pages 发布"
+          echo "[artifact] frontend 静态产物与 7 个 JSON 校验通过"
 
       - name: 上传站点产物（frontend）
         uses: actions/upload-pages-artifact@v5
