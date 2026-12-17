@@ -48,31 +48,41 @@ jobs:
           LLM_API_KEY: ${{ secrets.LLM_API_KEY || '' }}
           LLM_BASE_URL: ${{ secrets.LLM_BASE_URL || '' }}
           LLM_MODEL: ${{ secrets.LLM_MODEL || 'glm-4.7-flash' }}
+          LLM_FALLBACK_MODELS: ${{ secrets.LLM_FALLBACK_MODELS || 'glm-4.5-flash,glm-4-flash' }}
         run: |
           python - <<'PY'
           import os, time, json, urllib.request, urllib.error
           base = os.environ.get("LLM_BASE_URL") or "https://open.bigmodel.cn/api/paas/v4"
           key = os.environ.get("LLM_API_KEY", "")
-          model = os.environ.get("LLM_MODEL") or "glm-4.7-flash"
           if not key:
               print("[LLM-PROBE] 未配置 LLM_API_KEY，跳过探测")
               raise SystemExit(0)
-          body = {"model": model, "messages": [{"role": "user", "content": "回复ok"}], "temperature": 0}
-          req = urllib.request.Request(
-              base.rstrip("/") + "/chat/completions",
-              data=json.dumps(body).encode("utf-8"),
-              headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-              method="POST",
-          )
-          t = time.time()
-          try:
-              with urllib.request.urlopen(req, timeout=60) as r:
-                  d = json.load(r)
-              print(f"[LLM-PROBE] 成功 HTTP {r.status} 耗时 {time.time()-t:.1f}s 回复={d['choices'][0]['message']['content'][:40]}")
-          except urllib.error.HTTPError as e:
-              print(f"[LLM-PROBE] HTTP {e.code} {e.read().decode('utf-8')[:200]}")
-          except Exception as e:
-              print(f"[LLM-PROBE] 网络/超时失败：{type(e).__name__} {e}")
+          models = []
+          for raw in [os.environ.get("LLM_MODEL"), os.environ.get("LLM_FALLBACK_MODELS")]:
+              for item in (raw or "").split(","):
+                  model = item.strip()
+                  if model and model not in models:
+                      models.append(model)
+          for model in models:
+              body = {"model": model, "messages": [{"role": "user", "content": "回复ok"}], "temperature": 0}
+              req = urllib.request.Request(
+                  base.rstrip("/") + "/chat/completions",
+                  data=json.dumps(body).encode("utf-8"),
+                  headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                  method="POST",
+              )
+              t = time.time()
+              try:
+                  with urllib.request.urlopen(req, timeout=60) as r:
+                      d = json.load(r)
+                  print(f"[LLM-PROBE] 成功 model={model} HTTP {r.status} 耗时 {time.time()-t:.1f}s 回复={d['choices'][0]['message']['content'][:40]}")
+                  break
+              except urllib.error.HTTPError as e:
+                  print(f"[LLM-PROBE] model={model} HTTP {e.code} {e.read().decode('utf-8')[:200]}")
+              except Exception as e:
+                  print(f"[LLM-PROBE] model={model} 网络/超时失败：{type(e).__name__} {e}")
+          else:
+              print("[LLM-PROBE] 所有模型均探测失败；流水线会回退规则解读")
           PY
 
       - name: 抓取政策与曝光并导出静态数据
@@ -95,6 +105,7 @@ jobs:
           REQUEST_DELAY: "0.4"
           LLM_TIMEOUT: "90"
           LLM_MAX_TOKENS: "8192"
+          LLM_FALLBACK_MODELS: ${{ secrets.LLM_FALLBACK_MODELS || 'glm-4.5-flash,glm-4-flash' }}
         run: python run_pipeline.py
 
       - name: 校验静态产物完整
