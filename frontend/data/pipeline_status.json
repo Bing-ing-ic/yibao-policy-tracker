@@ -1,10 +1,10 @@
 {
-  "date": "2026-12-22",
-  "weekday": 1,
+  "date": "2026-12-23",
+  "weekday": 2,
   "workday": true,
   "workday_source": "cache",
-  "started_at": "2026-12-22 08:30:02",
-  "finished_at": "2026-12-22 08:36:20",
+  "started_at": "2026-12-23 08:30:01",
+  "finished_at": "2026-12-23 08:36:36",
   "state": "success_with_warn",
   "daily_rc": 0,
   "push_rc": 0,
@@ -18,17 +18,17 @@
     "empty": [],
     "stale": [],
     "counts": {
-      "policies.json": 663,
-      "exposures.json": 139,
+      "policies.json": 665,
+      "exposures.json": 141,
       "stats.json": 4,
       "facets.json": 2,
       "exposure_stats.json": 9,
-      "policy_details.json": 663,
-      "exposure_details.json": 139
+      "policy_details.json": 665,
+      "exposure_details.json": 141
     }
   },
   "consecutive_fail_workdays": 0,
-  "last_success_date": "2026-12-22",
+  "last_success_date": "2026-12-23",
   "last_error": "daily 有告警但产物完整: Error:",
   "host": "fnos"
 }
